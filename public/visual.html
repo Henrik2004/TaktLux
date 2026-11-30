@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>TAKTLUX — Live Festival Visual</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #020306;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    .hud {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      background: rgba(14, 14, 16, 0.90);
+      border: 1px solid #32323a;
+      border-radius: 3px;
+      padding: 6px 10px;
+      color: #e4e4e7;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12px;
+      transition: opacity 0.3s ease;
+    }
+    .hud.hidden { opacity: 0; pointer-events: none; }
+    .hud button {
+      background: #24242a;
+      color: #f4f4f5;
+      border: 1px solid #52525b;
+      border-radius: 2px;
+      padding: 3px 9px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 11px;
+    }
+    .hud button:hover { background: #32323a; border-color: #e5a00d; }
+    .dot {
+      width: 7px; height: 7px; border-radius: 1px;
+      background: #e5a00d;
+    }
+    .dot.live { background: #2ea043; }
+    body.hide-cursor { cursor: none; }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud" id="hud">
+    <span class="dot" id="dot"></span>
+    <span id="status">Verbinde mit Dashboard...</span>
+    <button type="button" id="fsBtn">Vollbild (F)</button>
+  </div>
+
+  <script type="module">
+    import { ShowEngine, buildPresetRig } from '/js/show-engine.js';
+    import { StageRenderer } from '/js/visual-renderer.js';
+
+    const canvas = document.getElementById('stage');
+    const hud = document.getElementById('hud');
+    const dot = document.getElementById('dot');
+    const statusEl = document.getElementById('status');
+    const fsBtn = document.getElementById('fsBtn');
+
+    const renderer = new StageRenderer(canvas);
+    const fallbackEngine = new ShowEngine();
+    let fixtures = buildPresetRig('festival');
+    let remoteFrame = null;
+    let lastRemoteAt = 0;
+
+    function syncSize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      renderer.resize(Math.floor(window.innerWidth * dpr), Math.floor(window.innerHeight * dpr));
+    }
+    window.addEventListener('resize', syncSize);
+    syncSize();
+
+    // Load saved logo if present
+    fetch('/api/config').then(r => r.json()).then(cfg => {
+      if (cfg.logoUrl) renderer.setLogo(cfg.logoUrl);
+    }).catch(() => {});
+
+    // WebSocket sync to Dashboard
+    let ws;
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${location.host}`);
+      ws.addEventListener('open', () => {
+        ws.send(JSON.stringify({ type: 'hello', role: 'visual' }));
+        dot.classList.add('live');
+        statusEl.textContent = 'Sync aktiv (Doppelklick = Vollbild)';
+      });
+      ws.addEventListener('message', (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'frame') {
+            remoteFrame = msg.frame;
+            lastRemoteAt = performance.now();
+          } else if (msg.type === 'rig') {
+            if (Array.isArray(msg.fixtures)) fixtures = msg.fixtures;
+            if (typeof msg.logoUrl === 'string') renderer.setLogo(msg.logoUrl);
+          }
+        } catch (_) {}
+      });
+      ws.addEventListener('close', () => {
+        dot.classList.remove('live');
+        statusEl.textContent = 'Standalone Demo (Suche Dashboard...)';
+        setTimeout(connectWs, 1500);
+      });
+    }
+    connectWs();
+
+    // Fullscreen & cursor auto-hide
+    function toggleFs() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+    fsBtn.addEventListener('click', toggleFs);
+    canvas.addEventListener('dblclick', toggleFs);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'f' || e.key === 'F') toggleFs();
+    });
+
+    let hideTimer;
+    function wakeHud() {
+      hud.classList.remove('hidden');
+      document.body.classList.remove('hide-cursor');
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        hud.classList.add('hidden');
+        document.body.classList.add('hide-cursor');
+      }, 2400);
+    }
+    window.addEventListener('pointermove', wakeHud);
+    wakeHud();
+
+    // Main 60 FPS loop
+    let lastT = performance.now();
+    function loop(now) {
+      const dt = (now - lastT) / 1000;
+      lastT = now;
+      const useRemote = remoteFrame && (now - lastRemoteAt) < 1200;
+      const frame = useRemote ? remoteFrame : fallbackEngine.step(dt);
+      const fxList = useRemote ? fixtures : fallbackEngine.fixtures;
+      renderer.render(frame, fxList);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

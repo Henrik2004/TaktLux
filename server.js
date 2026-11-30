@@ -1,0 +1,742 @@
+/**
+ * TAKTLUX — DJ Light & Visual Controller Backend
+ * Zero-dependency Node.js server providing:
+ *  - Static Web App + Visual Stage Window + OBS Browser Source (/visual)
+ *  - RFC-6455 WebSocket server for 60Hz state relay & hardware telemetry
+ *  - OS2L TCP client bridge for Wolfmix W1 (MK1 & MK2 via WTOOLS)
+ *  - Art-Net UDP (port 6454) transmitter for DMX-over-IP / nodes / visualizers
+ *  - Windows USB-DMX bridge (Enttec Open DMX / FTDI & Enttec Pro) via dmx-bridge.py
+ *  - Persistent config.json + DJ logo storage
+ */
+
+'use strict';
+
+const http = require('node:http');
+const net = require('node:net');
+const dgram = require('node:dgram');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+
+const PORT = Number(process.env.PORT || 8765);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_DIR = path.join(__dirname, 'data');
+const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+
+if (!fs.existsSync(DATA_DIR)) {
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+};
+
+// ---------------------------------------------------------------------------
+// Persistent Config
+// ---------------------------------------------------------------------------
+function defaultConfig() {
+  return {
+    os2l: { enabled: false, host: '127.0.0.1', port: 5000 },
+    artnet: { enabled: false, host: '255.255.255.255', port: 6454, universe: 0 },
+    usbdmx: { enabled: false, port: '', protocol: 'open_dmx' },
+    midi: {
+      enabled: false,
+      portName: '',
+      channel: 1,
+      sendClock: true,
+      sendPresets: true,
+      sendDimmers: true,
+      notes: {
+        chill: 36,
+        groove: 37,
+        energy: 38,
+        buildup: 39,
+        drop: 40,
+        strobe: 41,
+        blinder: 42,
+        blackout: 43,
+      },
+      cc: {
+        master: 1,
+        heads: 2,
+        wash: 3,
+        bars: 4,
+        strobe: 5,
+      },
+    },
+    dmxPatch: [
+      { id: 'fx1', name: 'Wash / PAR 1', type: 'rgb_par', addr: 1, channels: 4, group: 'wash', role: 'A', zone: 0 },
+      { id: 'fx2', name: 'Wash / PAR 2', type: 'rgb_par', addr: 5, channels: 4, group: 'wash', role: 'B', zone: 0 },
+      { id: 'fx3', name: 'Moving Head 1', type: 'moving_head', addr: 17, channels: 8, group: 'head', role: 'A', zone: 0 },
+      { id: 'fx4', name: 'Moving Head 2', type: 'moving_head', addr: 25, channels: 8, group: 'head', role: 'B', zone: 0 },
+      { id: 'fx5', name: 'Strobe / Blinder', type: 'strobe', addr: 41, channels: 3, group: 'strobe', role: 'W', zone: 0 },
+    ],
+    show: {
+      preset: 'festival',
+      palette: -1,
+      customColors: ['#ff0066', '#00c8ff', '#ffaa00'],
+      customColorCount: 2,
+      backdropPattern: -1,
+      intensity: 1.0,
+      haze: 0.65,
+      bloom: 0.9,
+      reflect: 0.6,
+      strobeEn: true,
+      strobeAmt: 0.55,
+      sensitivity: 0.55,
+      truss: true,
+      ledwall: true,
+      crowd: true,
+      booth: true,
+      beamsOver: 0.55,
+    },
+    customFixtures: null,
+    savedRigs: {},
+    logoUrl: '',
+  };
+}
+
+let appConfig = defaultConfig();
+try {
+  if (fs.existsSync(CONFIG_FILE)) {
+    const loaded = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+    appConfig = {
+      ...defaultConfig(),
+      ...loaded,
+      os2l: { ...defaultConfig().os2l, ...(loaded.os2l || {}) },
+      artnet: { ...defaultConfig().artnet, ...(loaded.artnet || {}) },
+      usbdmx: { ...defaultConfig().usbdmx, ...(loaded.usbdmx || {}) },
+      midi: {
+        ...defaultConfig().midi,
+        ...(loaded.midi || {}),
+        notes: { ...defaultConfig().midi.notes, ...((loaded.midi && loaded.midi.notes) || {}) },
+        cc: { ...defaultConfig().midi.cc, ...((loaded.midi && loaded.midi.cc) || {}) },
+      },
+      show: { ...defaultConfig().show, ...(loaded.show || {}) },
+    };
+  }
+} catch (err) {
+  console.warn('[config] could not read config.json, using defaults:', err.message);
+}
+
+function saveConfig() {
+  try {
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(appConfig, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('[config] save error:', err.message);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal RFC-6455 WebSocket Server
+// ---------------------------------------------------------------------------
+const wsClients = new Set();
+
+function wsSend(socket, text) {
+  if (socket.destroyed || !socket.writable) return;
+  const payload = Buffer.from(text, 'utf8');
+  const len = payload.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x81;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x81;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  try {
+    socket.write(Buffer.concat([header, payload]));
+  } catch (_) {
+    // ignore broken pipe
+  }
+}
+
+function wsSendPong(socket, data) {
+  if (socket.destroyed || !socket.writable) return;
+  const len = Math.min(data.length, 125);
+  const frame = Buffer.alloc(2 + len);
+  frame[0] = 0x8A;
+  frame[1] = len;
+  data.copy(frame, 2, 0, len);
+  try {
+    socket.write(frame);
+  } catch (_) {}
+}
+
+function broadcast(obj, exceptClient = null, roleFilter = null) {
+  const str = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  for (const client of wsClients) {
+    if (client === exceptClient) continue;
+    if (roleFilter && client.role !== roleFilter) continue;
+    wsSend(client.socket, str);
+  }
+}
+
+function attachWebSocket(req, socket) {
+  const key = req.headers['sec-websocket-key'];
+  if (!key) {
+    socket.destroy();
+    return;
+  }
+  const accept = crypto
+    .createHash('sha1')
+    .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+    .digest('base64');
+
+  socket.write(
+    'HTTP/1.1 101 Switching Protocols\r\n' +
+    'Upgrade: websocket\r\n' +
+    'Connection: Upgrade\r\n' +
+    `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+  );
+  socket.setNoDelay(true);
+
+  const client = { socket, role: 'unknown', buffer: Buffer.alloc(0) };
+  wsClients.add(client);
+
+  // Send initial hardware status + latest state
+  wsSend(socket, JSON.stringify({ type: 'hw_status', status: getHardwareStatus() }));
+  if (lastRigPayload) {
+    wsSend(socket, lastRigPayload);
+  }
+
+  socket.on('data', (chunk) => {
+    client.buffer = Buffer.concat([client.buffer, chunk]);
+    while (client.buffer.length >= 2) {
+      const b0 = client.buffer[0];
+      const b1 = client.buffer[1];
+      const opcode = b0 & 0x0f;
+      const masked = (b1 & 0x80) !== 0;
+      let payloadLen = b1 & 0x7f;
+      let offset = 2;
+
+      if (payloadLen === 126) {
+        if (client.buffer.length < 4) return;
+        payloadLen = client.buffer.readUInt16BE(2);
+        offset = 4;
+      } else if (payloadLen === 127) {
+        if (client.buffer.length < 10) return;
+        payloadLen = Number(client.buffer.readBigUInt64BE(2));
+        offset = 10;
+      }
+
+      const maskLen = masked ? 4 : 0;
+      const totalLen = offset + maskLen + payloadLen;
+      if (client.buffer.length < totalLen) return;
+
+      let payload = client.buffer.subarray(offset + maskLen, totalLen);
+      if (masked) {
+        const mask = client.buffer.subarray(offset, offset + 4);
+        const unmasked = Buffer.allocUnsafe(payloadLen);
+        for (let i = 0; i < payloadLen; i++) {
+          unmasked[i] = payload[i] ^ mask[i & 3];
+        }
+        payload = unmasked;
+      }
+      client.buffer = client.buffer.subarray(totalLen);
+
+      if (opcode === 0x8) {
+        socket.end();
+        return;
+      } else if (opcode === 0x9) {
+        wsSendPong(socket, payload);
+      } else if (opcode === 0x1) {
+        handleWsMessage(client, payload.toString('utf8'));
+      }
+    }
+  });
+
+  const cleanup = () => {
+    wsClients.delete(client);
+    broadcastStatus();
+  };
+  socket.on('close', cleanup);
+  socket.on('error', cleanup);
+}
+
+// ---------------------------------------------------------------------------
+// OS2L TCP Client (Wolfmix W1 MK1 & MK2 via WTOOLS)
+// ---------------------------------------------------------------------------
+const os2lState = {
+  connected: false,
+  statusText: 'Ausgeschaltet',
+  beatsSent: 0,
+  socket: null,
+  reconnectTimer: null,
+};
+
+function disconnectOs2l() {
+  if (os2lState.reconnectTimer) {
+    clearTimeout(os2lState.reconnectTimer);
+    os2lState.reconnectTimer = null;
+  }
+  if (os2lState.socket) {
+    try { os2lState.socket.destroy(); } catch (_) {}
+    os2lState.socket = null;
+  }
+  os2lState.connected = false;
+  os2lState.statusText = appConfig.os2l.enabled ? 'Warte auf WTOOLS...' : 'Ausgeschaltet';
+}
+
+function connectOs2l() {
+  disconnectOs2l();
+  if (!appConfig.os2l.enabled) {
+    broadcastStatus();
+    return;
+  }
+  const host = appConfig.os2l.host || '127.0.0.1';
+  const port = Number(appConfig.os2l.port || 5000);
+  os2lState.statusText = `Verbinde zu ${host}:${port}...`;
+  broadcastStatus();
+
+  const sock = new net.Socket();
+  os2lState.socket = sock;
+  sock.setNoDelay(true);
+
+  sock.connect(port, host, () => {
+    os2lState.connected = true;
+    os2lState.statusText = `Verbunden mit WTOOLS (${host}:${port})`;
+    broadcastStatus();
+  });
+
+  sock.on('error', (err) => {
+    os2lState.connected = false;
+    os2lState.statusText = `WTOOLS nicht erreichbar (${err.code || err.message}) — retry...`;
+  });
+
+  sock.on('close', () => {
+    if (os2lState.socket === sock) {
+      os2lState.socket = null;
+      os2lState.connected = false;
+      if (appConfig.os2l.enabled) {
+        os2lState.statusText = `Warte auf WTOOLS (${host}:${port})...`;
+        os2lState.reconnectTimer = setTimeout(connectOs2l, 2500);
+      } else {
+        os2lState.statusText = 'Ausgeschaltet';
+      }
+      broadcastStatus();
+    }
+  });
+}
+
+function sendOs2l(obj) {
+  if (!os2lState.connected || !os2lState.socket || os2lState.socket.destroyed) return;
+  try {
+    os2lState.socket.write(JSON.stringify(obj) + '\n');
+    if (obj.evt === 'beat') os2lState.beatsSent++;
+  } catch (_) {}
+}
+
+// ---------------------------------------------------------------------------
+// Art-Net UDP Transmitter (Port 6454)
+// ---------------------------------------------------------------------------
+const artnetSocket = dgram.createSocket('udp4');
+artnetSocket.bind(() => {
+  try { artnetSocket.setBroadcast(true); } catch (_) {}
+});
+
+let artnetSeq = 1;
+let artnetFrames = 0;
+
+function sendArtNet(dmxBytes) {
+  if (!appConfig.artnet.enabled) return;
+  const host = appConfig.artnet.host || '255.255.255.255';
+  const port = Number(appConfig.artnet.port || 6454);
+  const universe = Number(appConfig.artnet.universe || 0) & 0x7fff;
+
+  const pkt = Buffer.alloc(18 + 512);
+  pkt.write('Art-Net\0', 0, 'ascii');
+  pkt.writeUInt16LE(0x5000, 8); // OpDmx
+  pkt.writeUInt16BE(14, 10);    // ProtVer
+  pkt[12] = artnetSeq;
+  artnetSeq = (artnetSeq % 255) + 1;
+  pkt[13] = 0;                  // Physical
+  pkt.writeUInt16LE(universe, 14);
+  pkt.writeUInt16BE(512, 16);
+  dmxBytes.copy(pkt, 18, 0, Math.min(512, dmxBytes.length));
+
+  artnetSocket.send(pkt, port, host, () => {});
+  artnetFrames++;
+}
+
+// ---------------------------------------------------------------------------
+// Windows USB-DMX Python Bridge (Zero pip deps, kernel32 Win32 serial)
+// ---------------------------------------------------------------------------
+const usbDmxState = {
+  available: false,
+  connected: false,
+  port: '',
+  protocol: 'open_dmx',
+  ports: [],
+  message: 'Initialisiere...',
+  proc: null,
+};
+
+function startDmxBridge() {
+  const scriptPath = path.join(__dirname, 'dmx-bridge.py');
+  if (!fs.existsSync(scriptPath)) {
+    usbDmxState.message = 'dmx-bridge.py nicht gefunden';
+    return;
+  }
+  const py = spawn('python', [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+  usbDmxState.proc = py;
+  let lineBuf = '';
+
+  py.stdout.on('data', (chunk) => {
+    lineBuf += chunk.toString('utf8');
+    let idx;
+    while ((idx = lineBuf.indexOf('\n')) >= 0) {
+      const line = lineBuf.slice(0, idx).trim();
+      lineBuf = lineBuf.slice(idx + 1);
+      if (!line) continue;
+      try {
+        const msg = JSON.parse(line);
+        if (msg.evt === 'ready') {
+          usbDmxState.available = true;
+          usbDmxState.ports = msg.ports || [];
+          usbDmxState.message = usbDmxState.ports.length
+            ? `Bereit (${usbDmxState.ports.join(', ')})`
+            : 'Bereit (kein COM-Port angeschlossen)';
+          if (appConfig.usbdmx.enabled && appConfig.usbdmx.port) {
+            sendDmxBridgeCmd({ cmd: 'open', port: appConfig.usbdmx.port, protocol: appConfig.usbdmx.protocol });
+          }
+          broadcastStatus();
+        } else if (msg.evt === 'ports') {
+          usbDmxState.ports = msg.ports || [];
+          broadcastStatus();
+        } else if (msg.evt === 'status') {
+          usbDmxState.connected = Boolean(msg.connected);
+          usbDmxState.port = msg.port || '';
+          usbDmxState.protocol = msg.protocol || usbDmxState.protocol;
+          usbDmxState.message = msg.message || '';
+          broadcastStatus();
+        } else if (msg.evt === 'error') {
+          usbDmxState.connected = false;
+          usbDmxState.message = msg.message || 'USB-DMX Fehler';
+          broadcastStatus();
+        }
+      } catch (_) {}
+    }
+  });
+
+  py.on('error', (err) => {
+    usbDmxState.available = false;
+    usbDmxState.message = `Python nicht verfügbar (${err.message})`;
+    broadcastStatus();
+  });
+
+  py.on('exit', () => {
+    usbDmxState.connected = false;
+    usbDmxState.proc = null;
+  });
+}
+
+function sendDmxBridgeCmd(obj) {
+  if (!usbDmxState.proc || !usbDmxState.proc.stdin.writable) return;
+  try {
+    usbDmxState.proc.stdin.write(JSON.stringify(obj) + '\n');
+  } catch (_) {}
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket Message Routing
+// ---------------------------------------------------------------------------
+let lastRigPayload = null;
+let latestDmx = Buffer.alloc(512);
+let lastDmxForward = 0;
+
+function getHardwareStatus() {
+  let visualClients = 0;
+  let dashboardClients = 0;
+  for (const c of wsClients) {
+    if (c.role === 'visual') visualClients++;
+    if (c.role === 'dashboard') dashboardClients++;
+  }
+  return {
+    visualClients,
+    dashboardClients,
+    os2l: {
+      enabled: appConfig.os2l.enabled,
+      connected: os2lState.connected,
+      statusText: os2lState.statusText,
+      beatsSent: os2lState.beatsSent,
+    },
+    artnet: {
+      enabled: appConfig.artnet.enabled,
+      host: appConfig.artnet.host,
+      port: appConfig.artnet.port,
+      universe: appConfig.artnet.universe,
+      framesSent: artnetFrames,
+    },
+    usbdmx: {
+      available: usbDmxState.available,
+      enabled: appConfig.usbdmx.enabled,
+      connected: usbDmxState.connected,
+      port: usbDmxState.port,
+      protocol: usbDmxState.protocol,
+      ports: usbDmxState.ports,
+      message: usbDmxState.message,
+    },
+  };
+}
+
+function broadcastStatus() {
+  broadcast({ type: 'hw_status', status: getHardwareStatus() }, null, 'dashboard');
+}
+
+function handleWsMessage(client, raw) {
+  let msg;
+  try {
+    msg = JSON.parse(raw);
+  } catch (_) {
+    return;
+  }
+
+  switch (msg.type) {
+    case 'hello':
+      client.role = msg.role || 'unknown';
+      if (client.role === 'visual' && lastRigPayload) {
+        wsSend(client.socket, lastRigPayload);
+      }
+      broadcastStatus();
+      break;
+
+    case 'frame':
+      // Relay visual show frame to all visual windows / OBS browser sources
+      broadcast(raw, client, 'visual');
+      break;
+
+    case 'rig':
+      lastRigPayload = raw;
+      broadcast(raw, client, 'visual');
+      break;
+
+    case 'os2l_beat':
+      sendOs2l({
+        evt: 'beat',
+        change: Boolean(msg.change),
+        pos: Number(msg.pos || 0),
+        bpm: Number(msg.bpm || 128),
+      });
+      break;
+
+    case 'os2l_btn':
+      sendOs2l({
+        evt: 'btn',
+        name: String(msg.name || ''),
+        state: msg.state === 'off' ? 'off' : 'on',
+      });
+      break;
+
+    case 'dmx_frame': {
+      const now = Date.now();
+      if (now - lastDmxForward < 22) return; // cap at ~45 Hz
+      lastDmxForward = now;
+      if (typeof msg.dmx === 'string') {
+        const buf = Buffer.from(msg.dmx, 'base64');
+        buf.copy(latestDmx, 0, 0, Math.min(512, buf.length));
+        if (appConfig.artnet.enabled) {
+          sendArtNet(latestDmx);
+        }
+        if (appConfig.usbdmx.enabled && usbDmxState.connected) {
+          sendDmxBridgeCmd({ cmd: 'frame', dmx: msg.dmx });
+        }
+      }
+      break;
+    }
+
+    case 'hw_config':
+      if (msg.os2l) {
+        appConfig.os2l = { ...appConfig.os2l, ...msg.os2l };
+        connectOs2l();
+      }
+      if (msg.artnet) {
+        appConfig.artnet = { ...appConfig.artnet, ...msg.artnet };
+      }
+      if (msg.usbdmx) {
+        appConfig.usbdmx = { ...appConfig.usbdmx, ...msg.usbdmx };
+        if (appConfig.usbdmx.enabled && appConfig.usbdmx.port) {
+          sendDmxBridgeCmd({ cmd: 'open', port: appConfig.usbdmx.port, protocol: appConfig.usbdmx.protocol });
+        } else {
+          sendDmxBridgeCmd({ cmd: 'close' });
+        }
+      }
+      saveConfig();
+      broadcastStatus();
+      break;
+
+    case 'scan_ports':
+      sendDmxBridgeCmd({ cmd: 'ports' });
+      break;
+
+    case 'save_config':
+      if (msg.midi) appConfig.midi = { ...appConfig.midi, ...msg.midi };
+      if (msg.dmxPatch) appConfig.dmxPatch = msg.dmxPatch;
+      if (msg.show) appConfig.show = { ...appConfig.show, ...msg.show };
+      if ('customFixtures' in msg) appConfig.customFixtures = msg.customFixtures;
+      if (msg.savedRigs && typeof msg.savedRigs === 'object') appConfig.savedRigs = msg.savedRigs;
+      saveConfig();
+      break;
+
+    default:
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP Server
+// ---------------------------------------------------------------------------
+function readBody(req, maxBytes = 8 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = urlObj.pathname;
+
+  if (pathname === '/api/config' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(appConfig));
+    return;
+  }
+
+  if (pathname === '/api/config' && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req)).toString('utf8'));
+      appConfig = { ...appConfig, ...body };
+      saveConfig();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (pathname === '/api/logo' && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req)).toString('utf8'));
+      const dataUrl = String(body.dataUrl || '');
+      const match = dataUrl.match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,(.+)$/);
+      if (!match) {
+        appConfig.logoUrl = '';
+        saveConfig();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, logoUrl: '' }));
+        return;
+      }
+      const ext = match[1] === 'svg+xml' ? 'svg' : match[1] === 'jpeg' ? 'jpg' : match[1];
+      const fileName = `dj-logo.${ext}`;
+      const filePath = path.join(DATA_DIR, fileName);
+      fs.writeFileSync(filePath, Buffer.from(match[2], 'base64'));
+      appConfig.logoUrl = `/data/${fileName}?v=${Date.now()}`;
+      saveConfig();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, logoUrl: appConfig.logoUrl }));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (pathname === '/api/status' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(getHardwareStatus()));
+    return;
+  }
+
+  // Serve uploaded logo from data/
+  if (pathname.startsWith('/data/')) {
+    const safeName = path.basename(pathname);
+    const fp = path.join(DATA_DIR, safeName);
+    if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+      const ext = path.extname(fp).toLowerCase();
+      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+      fs.createReadStream(fp).pipe(res);
+      return;
+    }
+  }
+
+  // Route /visual -> public/visual.html, /backdrop or /wall -> public/backdrop.html, / -> public/index.html
+  let relPath = pathname === '/' ? 'index.html'
+    : pathname === '/visual' ? 'visual.html'
+    : (pathname === '/backdrop' || pathname === '/wall') ? 'backdrop.html'
+    : pathname.replace(/^\/+/, '');
+  const fullPath = path.resolve(PUBLIC_DIR, relPath);
+  if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+    return;
+  }
+
+  const ext = path.extname(fullPath).toLowerCase();
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  fs.createReadStream(fullPath).pipe(res);
+});
+
+server.on('upgrade', (req, socket) => {
+  if ((req.headers.upgrade || '').toLowerCase() === 'websocket') {
+    attachWebSocket(req, socket);
+  } else {
+    socket.destroy();
+  }
+});
+
+// Periodic telemetry push for counters
+setInterval(() => {
+  if (wsClients.size > 0) broadcastStatus();
+}, 1500);
+
+startDmxBridge();
+if (appConfig.os2l.enabled) connectOs2l();
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log('');
+  console.log('  ======================================================');
+  console.log('   TAKTLUX — DJ Light & Visual Controller');
+  console.log(`   Dashboard:       http://localhost:${PORT}`);
+  console.log(`   Beamer-Visual:   http://localhost:${PORT}/backdrop`);
+  console.log(`   Virt. Buehne:    http://localhost:${PORT}/visual`);
+  console.log('  ======================================================');
+  console.log('');
+});
+
+process.on('SIGINT', () => {
+  sendDmxBridgeCmd({ cmd: 'quit' });
+  disconnectOs2l();
+  process.exit(0);
+});

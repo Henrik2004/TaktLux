@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>TAKTLUX — DJ Light & Visual Controller (DMX / Wolfmix / Visuals)</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-title">TAKTLUX</div>
+      <div class="brand-sub">DMX / VISUAL FOH</div>
+    </div>
+
+    <div class="top-controls">
+      <div class="bpm-box" aria-label="Tempo-Steuerung">
+        <span class="beat-led" id="beatLed"></span>
+        <span class="bpm-val" id="bpmVal">128.0</span>
+        <span style="font-size:11px;color:var(--text-dim)">BPM</span>
+        <button type="button" class="btn-sm" id="tapBtn" title="Taste T">TAP</button>
+        <button type="button" class="btn-sm" id="halfBpmBtn">½</button>
+        <button type="button" class="btn-sm" id="dblBpmBtn">2×</button>
+        <button type="button" class="btn-sm" id="lockBpmBtn" title="BPM einfrieren">Lock</button>
+      </div>
+
+      <div class="phase-badge" id="phaseBadge" data-phase="GROOVE">GROOVE</div>
+
+      <button type="button" class="btn-primary" id="openBackdropBtn" title="Reines Vollbild-Visual für Beamer / LED-Wand">Beamer-Visual (LED-Wand)</button>
+      <button type="button" class="btn-sm" id="openVisualBtn" title="Virtuelle Festival-Bühne mit Lampen & Publikum">Virtuelle Bühne</button>
+      <button type="button" class="btn-sm" id="copyObsBtn" title="Beamer-Visual URL für OBS Browser-Quelle kopieren">Beamer-URL</button>
+      <button type="button" class="btn-accent btn-sm" id="openGuideBtn">Setup-Guide</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Clean Live Stage Monitor + Audio Spectrum -->
+    <section class="stage-col">
+      <div class="card" style="padding:12px">
+        <div class="stage-wrap">
+          <canvas id="previewCanvas" width="1280" height="720"></canvas>
+          <div class="stage-overlay-bar">
+            <span class="stage-chip" id="previewStatus">Demo 128 BPM • Visual-Clients: 0</span>
+            <span class="stage-chip" id="editHintChip" hidden>Edit-Modus: Ziehen = Verschieben • Rechtsklick = Neu/Löschen • Rad = Drehen</span>
+          </div>
+        </div>
+
+        <div class="spectrum-wrap">
+          <div class="spectrum-bars" id="spectrumBars" aria-label="16-Band Audio-Spektrum"></div>
+          <div class="meter-stack">
+            <div class="meter-row">
+              <span>Energie</span>
+              <div class="meter-track"><div class="meter-fill" id="meterEnergy"></div></div>
+            </div>
+            <div class="meter-row">
+              <span>Bass</span>
+              <div class="meter-track"><div class="meter-fill bass" id="meterBass"></div></div>
+            </div>
+            <div class="meter-row">
+              <span>Build-Up</span>
+              <div class="meter-track"><div class="meter-fill build" id="meterBuild"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Live Sliders directly beneath the Stage Monitor -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Live Output &amp; LED-Wand</h2>
+          <span style="font-size:12px;color:var(--text-dim)" id="audioModeLabel">Modus: Demo-Show</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <label class="slider-row">
+            <span>Master Intensität</span>
+            <input type="range" id="slIntensity" min="0" max="150" value="100">
+            <output id="outIntensity">100%</output>
+          </label>
+          <label class="slider-row">
+            <span>Strobo-Stärke</span>
+            <input type="range" id="slStrobeAmt" min="0" max="100" value="55">
+            <output id="outStrobeAmt">55%</output>
+          </label>
+          <label class="row-inline" style="font-size:13px">
+            <span style="color:var(--text-dim);min-width:132px">Beamer / LED-Wand:</span>
+            <select id="backdropPatternSelect" style="flex:1" aria-label="LED-Wand Visual Muster"></select>
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: 4-Tab Control Console -->
+    <aside class="panel-col">
+      <div class="tab-bar" role="tablist">
+        <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="live">Live</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="setup">Setup</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="wolfmix">Wolfmix</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="dmx">DMX</button>
+      </div>
+
+      <!-- TAB 1: Live Show & Colors -->
+      <div class="tab-pane active" id="tab-live">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Live Performance Pads</h2>
+            <span style="font-size:11px;color:var(--text-dim)">Hotkeys aktiv</span>
+          </div>
+          <div class="pad-grid">
+            <button type="button" class="pad pad-drop" id="padDrop">
+              <span>DROP IMPACT</span>
+              <kbd>SPACE</kbd>
+            </button>
+            <button type="button" class="pad pad-strobe" id="padStrobe">
+              <span>STROBE (Hold)</span>
+              <kbd>S</kbd>
+            </button>
+            <button type="button" class="pad pad-blinder" id="padBlinder">
+              <span>BLINDER (Hold)</span>
+              <kbd>F</kbd>
+            </button>
+            <button type="button" class="pad" id="padNextLook">
+              <span>NEXT LOOK</span>
+              <kbd>N</kbd>
+            </button>
+            <button type="button" class="pad" id="padNewSong">
+              <span>NEUER SONG</span>
+              <kbd>G</kbd>
+            </button>
+            <button type="button" class="pad pad-freeze" id="padFreeze">
+              <span>FREEZE</span>
+              <kbd>P</kbd>
+            </button>
+            <button type="button" class="pad pad-blackout" id="padBlackout">
+              <span>BLACKOUT</span>
+              <kbd>B</kbd>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Live Farben (1–3 Farben)</h2>
+            <span style="font-size:11px;color:var(--text-dim)" id="colorModeLabel">Auto (pro Song)</span>
+          </div>
+
+          <div class="color-mode-bar" role="group" aria-label="Farbmodus">
+            <button type="button" class="btn-sm" id="btnColorAuto">Auto</button>
+            <button type="button" class="btn-sm" id="btnColor1">1 Farbe</button>
+            <button type="button" class="btn-sm" id="btnColor2">2 Farben</button>
+            <button type="button" class="btn-sm" id="btnColor3">3 Farben</button>
+          </div>
+
+          <div class="color-slots" id="colorSlots"></div>
+
+          <h3 class="card-title" style="margin:10px 0 8px">Schnell-Paletten</h3>
+          <div class="palette-grid" id="paletteGrid"></div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Setup (Audio, Rig Editor, Stage Elements & Logo) -->
+      <div class="tab-pane" id="tab-setup">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Audio-Quelle (steuert Lichtshow + Visuals)</h2>
+          </div>
+          <div class="audio-strip">
+            <button type="button" class="btn-primary btn-sm" id="btnSystemAudio">System- / DJ-Audio aufnehmen</button>
+            <select id="audioDeviceSelect" style="flex:1;min-width:170px" aria-label="Audio-Eingangsgerät">
+              <option value="">Audio-Eingang / Line-In wählen...</option>
+            </select>
+            <button type="button" class="btn-sm" id="btnMicAudio">Eingang starten</button>
+            <button type="button" class="btn-sm btn-active" id="btnDemoAudio">Demo 128 BPM</button>
+            <button type="button" class="btn-sm" id="btnDemoFast">Demo 142 BPM</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Bühnen-Preset &amp; Rig-Editor</h2>
+            <div class="row-inline">
+              <button type="button" class="btn-sm" id="saveRigBtn" title="Aktuelles Rig dauerhaft als eigenes Preset speichern">Rig speichern</button>
+              <button type="button" class="btn-sm" id="deleteRigBtn" hidden title="Ausgewähltes eigenes Rig löschen">Löschen</button>
+              <button type="button" class="btn-sm" id="toggleEditBtn">Rig bearbeiten</button>
+            </div>
+          </div>
+          <div class="row-inline" style="margin-bottom:10px">
+            <select id="rigPresetSelect" style="flex:1" aria-label="Bühnen-Preset">
+              <option value="mobile_dj">Mobile DJ-Rig (4× Wash MH + KLS + Blinder)</option>
+              <option value="festival">Festival-Mainstage (Voll-Rig)</option>
+              <option value="club">Club-Setup</option>
+              <option value="warehouse">Warehouse Techno (LED-Bars & Strobos)</option>
+              <option value="laser">Beam & Lasershow</option>
+              <option value="underground">Underground (Sunstrips & Spiegelkugel)</option>
+              <option value="minimal">Kompakt-Setup (Minimal)</option>
+            </select>
+            <select id="addFxTypeSelect" hidden aria-label="Fixture-Typ für neue Lampen"></select>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <label class="slider-row">
+              <span>Nebel / Haze</span>
+              <input type="range" id="slHaze" min="0" max="100" value="65">
+              <output id="outHaze">65%</output>
+            </label>
+            <label class="slider-row">
+              <span>Beat-Empfindlichkeit</span>
+              <input type="range" id="slSens" min="0" max="100" value="55">
+              <output id="outSens">55%</output>
+            </label>
+            <label class="slider-row">
+              <span>Bodenreflexion</span>
+              <input type="range" id="slReflect" min="0" max="100" value="60">
+              <output id="outReflect">60%</output>
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Bühnenelemente, DJ-Logo &amp; Cam</h2>
+          </div>
+          <div class="toggle-grid" style="margin-bottom:12px">
+            <label class="toggle-item"><input type="checkbox" id="chkLedwall" checked><span>LED-Wand</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkTruss" checked><span>Traversen</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkBooth" checked><span>DJ-Pult</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkCrowd" checked><span>Publikum</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkStrobe" checked><span>Auto-Strobos</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkCam"><span>DJ-Webcam</span></label>
+          </div>
+          <div class="row-inline">
+            <input type="file" id="logoInput" accept="image/png,image/jpeg,image/webp,image/svg+xml" aria-label="DJ Logo hochladen">
+            <button type="button" class="btn-sm" id="clearLogoBtn">Logo entfernen</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Wolfmix (USB / MIDI) -->
+      <div class="tab-pane" id="tab-wolfmix">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">1. Wolfmix USB-B (WTOOLS / OS2L — MK1 & MK2)</h2>
+          </div>
+          <div class="status-line" style="margin-bottom:8px">
+            <span class="status-dot" id="os2lDot"></span>
+            <span id="os2lStatus">Ausgeschaltet</span>
+          </div>
+          <div class="row-inline" style="margin-bottom:8px">
+            <input type="text" id="os2lHost" value="127.0.0.1" style="width:120px" aria-label="OS2L Host">
+            <input type="number" id="os2lPort" value="5000" style="width:82px" aria-label="OS2L Port">
+            <button type="button" class="btn-primary btn-sm" id="os2lToggleBtn">OS2L verbinden</button>
+          </div>
+          <div class="hint-box">
+            <strong>Sofort ohne Zusatz-Adapter (MK1 & MK2):</strong>
+            <ol>
+              <li>Wolfmix per USB-B an Laptop anstecken &amp; <strong>WTOOLS</strong> öffnen.</li>
+              <li>In WTOOLS unter <strong>Live → OS2L</strong> aktivieren (Port 5000).</li>
+              <li>Am Wolfmix bei Color/Move/Beam-FX <strong>BPM-Sync</strong> einschalten → Wolfmix folgt exakt deinem Beat!</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">2. Wolfmix MK2 Auto-Show via MIDI (USB-A)</h2>
+            <span style="font-size:11px;color:var(--text-dim)" id="midiTxCount">TX: 0</span>
+          </div>
+          <div class="status-line" style="margin-bottom:8px">
+            <span class="status-dot" id="midiDot"></span>
+            <span id="midiStatus">Suche MIDI-Ports...</span>
+          </div>
+          <div class="row-inline" style="margin-bottom:8px">
+            <select id="midiPortSelect" style="flex:1" aria-label="MIDI Ausgang">
+              <option value="">Kein MIDI-Interface gefunden</option>
+            </select>
+            <label style="font-size:12px">Ch
+              <input type="number" id="midiChannel" min="1" max="16" value="1" style="width:52px">
+            </label>
+            <button type="button" class="btn-primary btn-sm" id="midiEnableBtn">MIDI an</button>
+          </div>
+          <div class="toggle-grid" style="margin-bottom:10px">
+            <label class="toggle-item"><input type="checkbox" id="chkMidiClock" checked><span>MIDI Clock (BPM)</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkMidiPresets" checked><span>Auto-Presets (Drop/Build)</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkMidiDimmers" checked><span>Gruppen-Dimmer (CC)</span></label>
+          </div>
+
+          <h3 class="card-title" style="margin:8px 0 6px">Wolfmix MK2 MIDI-Learn (SHIFT + Preset/Encoder am Wolfmix)</h3>
+          <div class="midi-table" id="midiNotesTable"></div>
+          <h3 class="card-title" style="margin:10px 0 6px">Gruppen-Dimmer CCs</h3>
+          <div class="midi-table" id="midiCcTable"></div>
+        </div>
+      </div>
+
+      <!-- TAB 3: USB-DMX & Art-Net -->
+      <div class="tab-pane" id="tab-dmx">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Direktes USB-DMX Interface (FTDI / Enttec)</h2>
+            <button type="button" class="btn-sm" id="scanComBtn">COM suchen</button>
+          </div>
+          <div class="status-line" style="margin-bottom:8px">
+            <span class="status-dot" id="usbDmxDot"></span>
+            <span id="usbDmxStatus">Bereit</span>
+          </div>
+          <div class="row-inline">
+            <select id="comPortSelect" style="width:110px" aria-label="COM Port">
+              <option value="">COM...</option>
+            </select>
+            <select id="dmxProtoSelect" style="flex:1" aria-label="DMX Protokoll">
+              <option value="open_dmx">Enttec Open DMX / FTDI RS485</option>
+              <option value="enttec_pro">Enttec DMX USB Pro</option>
+            </select>
+            <button type="button" class="btn-primary btn-sm" id="usbDmxToggleBtn">Verbinden</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Art-Net UDP (DMX über Netzwerk / Node)</h2>
+            <span style="font-size:11px;color:var(--text-dim)" id="artnetCount">Frames: 0</span>
+          </div>
+          <div class="row-inline">
+            <input type="text" id="artnetHost" value="255.255.255.255" style="flex:1" aria-label="Art-Net Ziel-IP">
+            <label style="font-size:12px">Univ
+              <input type="number" id="artnetUniv" min="0" max="15" value="0" style="width:52px">
+            </label>
+            <button type="button" class="btn-primary btn-sm" id="artnetToggleBtn">Art-Net an</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">DMX Fixture Patch (1:1 Show-Ausgabe)</h2>
+            <div class="row-inline">
+              <select id="dmxTemplateSelect" class="btn-sm" aria-label="DMX-Vorlage wählen">
+                <option value="mobile_dj">Vorlage: Mobile DJ (KLS + 4× MH + Blinder)</option>
+                <option value="club">Vorlage: Club (4× MH + 4× PAR + Strobe + Bars)</option>
+                <option value="minimal">Vorlage: Kompakt (2× MH + 2× PAR)</option>
+              </select>
+              <button type="button" class="btn-sm" id="loadDmxTemplateBtn">Laden</button>
+            </div>
+          </div>
+          <div class="dmx-mini-bars" id="dmxMiniBars" title="Live DMX Kanäle 1–32" style="margin-bottom:8px"></div>
+          <div class="dmx-list" id="dmxPatchList" style="margin-bottom:8px"></div>
+          <div class="form-grid" style="margin-bottom:6px">
+            <input type="text" id="newFxName" placeholder="Name (z. B. Spot Links)">
+            <select id="newFxType" aria-label="Fixture Profil"></select>
+          </div>
+          <div class="row-inline">
+            <label style="font-size:12px">DMX-Adr
+              <input type="number" id="newFxAddr" min="1" max="512" value="1" style="width:66px">
+            </label>
+            <select id="newFxGroup" aria-label="Gruppe">
+              <option value="head">Moving Head</option>
+              <option value="wash">Wash / PAR</option>
+              <option value="bars">LED-Bar</option>
+              <option value="strobe">Strobo / Blinder</option>
+            </select>
+            <select id="newFxRole" aria-label="Farbrolle">
+              <option value="A">Farbe A (Links)</option>
+              <option value="B">Farbe B (Rechts/Spiegel)</option>
+              <option value="Acc">Akzent</option>
+              <option value="W">Weiß</option>
+            </select>
+            <button type="button" class="btn-primary btn-sm" id="addDmxFxBtn">+ Fixture</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Native Setup Guide Modal Dialog -->
+  <dialog id="setupGuideDialog" aria-labelledby="guide-title" closedby="any">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="guide-title">Setup &amp; Hardware-Guide</h1>
+        <form method="dialog">
+          <button type="submit" value="close" autofocus>Schließen</button>
+        </form>
+      </div>
+
+      <div class="guide-card">
+        <h2>Audio-Eingang (alle DJ-Apps &amp; Mischpulte)</h2>
+        <p>TAKTLUX funktioniert mit jeder DJ-Software (<strong>Rekordbox, Serato DJ, VirtualDJ, Traktor, djay, Engine DJ, Ableton</strong>) sowie externen <strong>CDJs / Mischpulten</strong>.</p>
+        <p><strong>Auf demselben PC:</strong> Klicke auf <em>„System- / DJ-Audio aufnehmen“</em> und aktiviere im Browser-Dialog <em>„Systemaudio teilen“</em>. <strong>Auf einem 2. Laptop:</strong> AUX-/Booth-Out vom Mischpult per Line-In oder USB-Audio-Interface verbinden.</p>
+      </div>
+
+      <div class="guide-card">
+        <h2>Direktes USB-DMX &amp; Art-Net (1:1 Show-Ausgabe)</h2>
+        <p>Mit einem <strong>FTDI USB-zu-DMX-Adapter</strong> (Enttec Open DMX / FTDI RS485), einem <strong>Enttec DMX USB Pro</strong> oder über <strong>Art-Net UDP</strong> steuert TAKTLUX alle Fixtures direkt 1:1 synchron zu den Visuals — inklusive <em>Test</em>-Funktion pro Lampe beim Soundcheck.</p>
+      </div>
+
+      <div class="guide-card">
+        <h2>Wolfmix W1 — USB-B (OS2L) &amp; MK2 MIDI (USB-A)</h2>
+        <p><strong>MK1 &amp; MK2 per USB-B:</strong> WTOOLS öffnen → <em>Live → OS2L</em> aktivieren → in TAKTLUX verbinden → BPM/Beat-Sync läuft exakt zum Audio.</p>
+        <p><strong>MK2 Auto-Show per MIDI:</strong> Über eine USB-MIDI-Brücke an den USB-A-Port des Wolfmix MK2 schaltet TAKTLUX automatisch Presets (<em>Chill, Groove, Energy, Build-Up, DROP, Strobe, Blinder, Blackout</em>), Gruppen-Dimmer und MIDI-Clock.</p>
+      </div>
+
+      <div class="guide-card">
+        <h2>Beamer / LED-Wand &amp; OBS Studio</h2>
+        <p><strong>Beamer-Visual (LED-Wand)</strong> öffnet <code>/backdrop</code> als reines Vollbild-Visual für Beamer oder LED-Wände. <strong>Virtuelle Bühne</strong> (<code>/visual</code>) zeigt zusätzlich Traversen, Lampen &amp; Publikum — beide URLs lassen sich auch direkt als OBS Browser-Quelle (1920×1080) nutzen.</p>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

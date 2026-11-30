@@ -1,0 +1,1269 @@
+/**
+ * TAKTLUX — Audio Analyzer & Generative Lightshow Engine
+ * Inspired by the rave-stage show brain:
+ *  - 16-band logarithmic FFT (40 Hz .. 16 kHz)
+ *  - Adaptive bass-energy beat detector + soft phase-locked beat clock & BPM tracker
+ *  - Snare-band spectral flux onset & snare-roll / riser build-up detector
+ *  - Break & DROP detector (auto Blinder + Strobe burst + Pyro + Wolfmix Drop cue)
+ *  - Song-change spectral fingerprint & harmony-based color palette generator
+ *  - 4-layer instrument separation (Kick / Bassline / Mids / Highs)
+ *  - Symmetric rig grouping, density gating & smooth motor pan/tilt interpolation
+ */
+
+'use strict';
+
+export const FX_TYPES = [
+  { id: 'head',    code: 0,  label: 'Moving Head (Beam)' },
+  { id: 'wash',    code: 1,  label: 'Wash' },
+  { id: 'strobe',  code: 2,  label: 'Strobo' },
+  { id: 'laser',   code: 3,  label: 'Laser' },
+  { id: 'bar',     code: 4,  label: 'LED-Bar' },
+  { id: 'blinder', code: 5,  label: 'Blinder' },
+  { id: 'co2',     code: 6,  label: 'CO2-Jet' },
+  { id: 'flame',   code: 7,  label: 'Flamme' },
+  { id: 'par',     code: 8,  label: 'LED-Par (Front)' },
+  { id: 'spot',    code: 9,  label: 'Moving Head (Spot)' },
+  { id: 'spark',   code: 10, label: 'Funkenfontäne' },
+  { id: 'ball',    code: 11, label: 'Spiegelkugel' },
+  { id: 'sun',     code: 12, label: 'Sunstrip (Halogen)' },
+  { id: 'matrix',  code: 13, label: 'Pixel-Matrix (5x5)' },
+];
+
+export const PALETTES = [
+  { name: 'Neon Cyber',  cols: [[1.0, 0.0, 0.55], [0.0, 0.78, 1.0], [0.15, 0.2, 1.0], [0.75, 0.1, 1.0]] },
+  { name: 'Lava Fire',   cols: [[1.0, 0.06, 0.02], [1.0, 0.38, 0.0], [1.0, 0.68, 0.1], [1.0, 0.88, 0.65]] },
+  { name: 'Ice Blue',    cols: [[0.12, 0.45, 1.0], [0.0, 0.92, 1.0], [0.82, 0.92, 1.0], [0.25, 0.18, 1.0]] },
+  { name: 'Acid Rave',   cols: [[0.25, 1.0, 0.05], [0.92, 1.0, 0.0], [0.0, 1.0, 0.52], [1.0, 1.0, 1.0]] },
+  { name: 'Ultraviolet', cols: [[0.52, 0.05, 1.0], [1.0, 0.0, 0.82], [0.22, 0.05, 0.9], [0.0, 0.55, 1.0]] },
+  { name: 'Sunset Gold', cols: [[1.0, 0.42, 0.05], [1.0, 0.08, 0.45], [1.0, 0.76, 0.15], [1.0, 0.95, 0.85]] },
+  { name: 'Techno Red',  cols: [[1.0, 0.04, 0.04], [0.95, 0.95, 1.0], [0.75, 0.0, 0.15], [1.0, 1.0, 1.0]] },
+];
+
+const WHITE = [1.0, 1.0, 1.0];
+const WARM  = [1.0, 0.72, 0.38];
+const COLD  = [0.85, 0.92, 1.0];
+const PI    = Math.PI;
+const D2R   = PI / 180;
+const NB    = 16;
+
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+function frac(v) { return v - Math.floor(v); }
+function hexToRgb01(hex) {
+  if (typeof hex !== 'string') return [1, 1, 1];
+  const m = hex.replace('#', '');
+  if (m.length !== 6) return [1, 1, 1];
+  const n = parseInt(m, 16);
+  if (Number.isNaN(n)) return [1, 1, 1];
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+function sstep(a, b, x) {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function ih(a, b) {
+  let x = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul((b + 0x7f4a7c15) | 0, 0x85ebca6b)) >>> 0;
+  x ^= x >>> 15;
+  x = Math.imul(x, 0x2c1b3c6d) >>> 0;
+  x ^= x >>> 12;
+  x = Math.imul(x, 0x297a2d39) >>> 0;
+  x ^= x >>> 15;
+  return (x & 0xffffff) / 16777216;
+}
+
+function hsvToRgb(h, s, v) {
+  h = frac(h) * 6;
+  const f = h - Math.floor(h);
+  const p = v * (1 - s);
+  const q = v * (1 - s * f);
+  const t = v * (1 - s * (1 - f));
+  switch (Math.floor(h) % 6) {
+    case 0: return [v, t, p];
+    case 1: return [q, v, p];
+    case 2: return [p, v, t];
+    case 3: return [p, q, v];
+    case 4: return [t, p, v];
+    default: return [v, p, q];
+  }
+}
+
+export function genPalette(seed, hueOverride = null) {
+  const h = hueOverride !== null ? frac(hueOverride) : ih(seed, 1);
+  const s = 0.88 + 0.12 * ih(seed, 3);
+  const scheme = Math.floor(ih(seed, 2) * 5.99);
+  const pal = [[1, 1, 1], [1, 1, 1], [1, 1, 1], [1.0, 0.95, 0.88]];
+  switch (scheme) {
+    case 0: // complementary
+      pal[0] = hsvToRgb(h, s, 1);
+      pal[1] = hsvToRgb(h + 0.5, s, 1);
+      pal[2] = hsvToRgb(h, 0.5, 1);
+      break;
+    case 1: // split complementary
+      pal[0] = hsvToRgb(h, s, 1);
+      pal[1] = hsvToRgb(h + 0.5 - 1 / 12, s, 1);
+      pal[2] = hsvToRgb(h + 0.5 + 1 / 12, s, 1);
+      break;
+    case 2: // triad
+      pal[0] = hsvToRgb(h, s, 1);
+      pal[1] = hsvToRgb(h + 1 / 3, s, 1);
+      pal[2] = hsvToRgb(h + 2 / 3, s, 1);
+      break;
+    case 3: // analogous + complement accent
+      pal[0] = hsvToRgb(h, s, 1);
+      pal[1] = hsvToRgb(h + 1 / 12, s, 1);
+      pal[2] = hsvToRgb(h - 1 / 12, s, 1);
+      pal[3] = hsvToRgb(h + 0.5, 0.9, 1);
+      break;
+    case 4: // tetrad
+      pal[0] = hsvToRgb(h, s, 1);
+      pal[1] = hsvToRgb(h + 1 / 6, s, 1);
+      pal[2] = hsvToRgb(h + 0.5, s, 1);
+      pal[3] = hsvToRgb(h + 2 / 3, s, 1);
+      break;
+    default: // monochrome + white
+      pal[0] = hsvToRgb(h, 1, 1);
+      pal[1] = hsvToRgb(h + 0.03, 0.6, 1);
+      pal[2] = hsvToRgb(h - 0.03, 0.85, 1);
+      break;
+  }
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 3; j++) {
+      pal[i][j] = pal[i][j] * 0.93 + 0.07;
+    }
+  }
+  return pal;
+}
+
+export function buildPresetRig(name) {
+  const fx = [];
+  const add = (t, x, y, a) => fx.push({ t, x, y, a });
+
+  if (name === 'mobile_dj' || name === 'mein_rig') {
+    // Mobile DJ Setup: 4x Wash Moving Heads + KLS 4er-Bar + Center Effekt + Halogen-Blinder
+    add(0, 0.28, 0.66, 285);
+    add(0, 0.39, 0.66, 275);
+    add(0, 0.61, 0.66, 265);
+    add(0, 0.72, 0.66, 255);
+    add(1, 0.38, 0.14, 90);
+    add(1, 0.46, 0.14, 90);
+    add(1, 0.54, 0.14, 90);
+    add(1, 0.62, 0.14, 90);
+    add(11, 0.50, 0.08, 90);
+    add(5, 0.22, 0.14, 90);
+    add(5, 0.78, 0.14, 90);
+    add(12, 0.22, 0.66, 270);
+    add(12, 0.78, 0.66, 270);
+  } else if (name === 'festival') {
+    for (let i = 0; i < 10; i++) add(0, 0.10 + 0.80 * i / 9, 0.135, 90);
+    add(3, 0.50, 0.135, 90);
+    for (let i = 0; i < 4; i++) add(1, 0.20 + 0.60 * i / 3, 0.065, 90);
+    [0.10, 0.30, 0.70, 0.90].forEach(x => add(5, x, 0.062, 90));
+    for (let i = 0; i < 6; i++) add(2, 0.15 + 0.70 * i / 5, 0.098, 90);
+    add(0, 0.06, 0.30, 30); add(0, 0.06, 0.48, 0);
+    add(0, 0.94, 0.30, 150); add(0, 0.94, 0.48, 180);
+    add(2, 0.06, 0.39, 0); add(2, 0.06, 0.58, 0);
+    add(2, 0.94, 0.39, 180); add(2, 0.94, 0.58, 180);
+    add(4, 0.105, 0.36, 0); add(4, 0.105, 0.56, 0);
+    add(4, 0.895, 0.36, 180); add(4, 0.895, 0.56, 180);
+    add(3, 0.10, 0.66, 315); add(3, 0.90, 0.66, 225);
+    add(0, 0.17, 0.715, 285); add(0, 0.28, 0.715, 275);
+    add(0, 0.72, 0.715, 265); add(0, 0.83, 0.715, 255);
+    add(4, 0.12, 0.745, 270); add(4, 0.225, 0.745, 270);
+    add(4, 0.775, 0.745, 270); add(4, 0.88, 0.745, 270);
+    [0.14, 0.36, 0.64, 0.86].forEach(x => add(6, x, 0.74, 270));
+    [0.20, 0.31, 0.69, 0.80].forEach(x => add(7, x, 0.74, 270));
+    for (let i = 0; i < 5; i++) {
+      add(8, 0.06 + 0.055 * i, 0.80, 270);
+      add(8, 0.94 - 0.055 * i, 0.80, 270);
+    }
+    [0.25, 0.45, 0.55, 0.75].forEach(x => add(9, x, 0.065, 90));
+    [0.22, 0.36, 0.64, 0.78].forEach(x => add(12, x, 0.098, 90));
+    add(13, 0.155, 0.26, 90); add(13, 0.155, 0.47, 90);
+    add(13, 0.845, 0.26, 90); add(13, 0.845, 0.47, 90);
+    [0.08, 0.25, 0.75, 0.92].forEach(x => add(10, x, 0.76, 270));
+    add(11, 0.50, 0.20, 90);
+  } else if (name === 'club') {
+    for (let i = 0; i < 4; i++) add(0, 0.20 + 0.60 * i / 3, 0.135, 90);
+    add(1, 0.12, 0.07, 80); add(1, 0.88, 0.07, 100);
+    add(3, 0.50, 0.135, 90);
+    add(2, 0.50, 0.07, 90);
+    add(4, 0.30, 0.745, 270); add(4, 0.70, 0.745, 270);
+    add(0, 0.14, 0.715, 290); add(0, 0.86, 0.715, 250);
+    add(6, 0.25, 0.74, 270); add(6, 0.75, 0.74, 270);
+    for (let i = 0; i < 4; i++) {
+      add(8, 0.07 + 0.06 * i, 0.80, 270);
+      add(8, 0.93 - 0.06 * i, 0.80, 270);
+    }
+    add(9, 0.32, 0.07, 90); add(9, 0.68, 0.07, 90);
+    add(2, 0.06, 0.42, 0); add(2, 0.94, 0.42, 180);
+    add(12, 0.33, 0.098, 90); add(12, 0.67, 0.098, 90);
+    add(13, 0.155, 0.36, 90); add(13, 0.845, 0.36, 90);
+    add(11, 0.50, 0.20, 90);
+  } else if (name === 'warehouse') {
+    for (let i = 0; i < 7; i++) add(4, 0.14 + 0.12 * i, 0.065, 90);
+    for (let i = 0; i < 6; i++) add(2, 0.15 + 0.14 * i, 0.135, 90);
+    [0.22, 0.36, 0.64, 0.78].forEach(x => add(0, x, 0.135, 90));
+    add(3, 0.50, 0.135, 90);
+    for (let i = 0; i < 3; i++) {
+      add(4, 0.06, 0.28 + 0.14 * i, 0);
+      add(4, 0.94, 0.28 + 0.14 * i, 180);
+    }
+    add(0, 0.15, 0.715, 285); add(0, 0.27, 0.715, 275);
+    add(0, 0.73, 0.715, 265); add(0, 0.85, 0.715, 255);
+    add(2, 0.21, 0.77, 270); add(2, 0.79, 0.77, 270);
+    add(6, 0.33, 0.74, 270); add(6, 0.67, 0.74, 270);
+  } else if (name === 'laser') {
+    for (let i = 0; i < 5; i++) add(3, 0.20 + 0.15 * i, 0.135, 90);
+    for (let i = 0; i < 6; i++) add(0, 0.125 + 0.15 * i, 0.135, 90);
+    add(3, 0.06, 0.30, 20); add(3, 0.94, 0.30, 160);
+    add(3, 0.06, 0.56, 350); add(3, 0.94, 0.56, 190);
+    add(0, 0.06, 0.43, 0); add(0, 0.94, 0.43, 180);
+    for (let i = 0; i < 5; i++) {
+      add(0, 0.10 + 0.055 * i, 0.715, 270);
+      add(0, 0.90 - 0.055 * i, 0.715, 270);
+    }
+    add(2, 0.30, 0.065, 90); add(2, 0.70, 0.065, 90);
+    add(1, 0.12, 0.065, 80); add(1, 0.88, 0.065, 100);
+    add(6, 0.20, 0.74, 270); add(6, 0.80, 0.74, 270);
+  } else if (name === 'underground') {
+    [0.30, 0.50, 0.70].forEach(x => add(12, x, 0.135, 90));
+    add(11, 0.50, 0.21, 90);
+    add(1, 0.15, 0.07, 75); add(1, 0.85, 0.07, 105);
+    add(9, 0.38, 0.07, 90); add(9, 0.62, 0.07, 90);
+    add(2, 0.06, 0.40, 0); add(2, 0.94, 0.40, 180);
+    add(0, 0.16, 0.715, 290); add(0, 0.84, 0.715, 250);
+  } else {
+    // minimal / small DJ rig (matches typical 4-8 fixture Wolfmix gig!)
+    add(0, 0.25, 0.135, 90); add(0, 0.75, 0.135, 90);
+    add(1, 0.38, 0.07, 90);  add(1, 0.62, 0.07, 90);
+    add(3, 0.50, 0.135, 90);
+    add(2, 0.50, 0.095, 90);
+    add(4, 0.25, 0.745, 270); add(4, 0.75, 0.745, 270);
+    add(9, 0.15, 0.715, 290); add(9, 0.85, 0.715, 250);
+  }
+  return fx;
+}
+
+export class ShowEngine {
+  constructor() {
+    this.audioCtx = null;
+    this.analyser = null;
+    this.sourceNode = null;
+    this.mediaStream = null;
+    this.freqData = null;
+    this.timeData = null;
+    this.audioMode = 'demo'; // 'demo' | 'mic' | 'system'
+    this.demoBpm = 128;
+
+    // Analyzer history
+    this.bassHist = new Float32Array(86);
+    this.bassHistPos = 0;
+    this.prevBassE = 0;
+    this.lastBeatTime = -1;
+    this.period = 60 / 128;
+    this.prevSnareMag = new Float32Array(64);
+    this.sfHist = new Float32Array(48);
+    this.sfPos = 0;
+    this.prevSf = 0;
+    this.lastOnset = -1;
+    this.onsetTimes = new Float64Array(8);
+
+    // Show settings
+    this.settings = {
+      preset: 'festival',
+      palette: -1,
+      customColors: ['#ff0066', '#00c8ff', '#ffaa00'],
+      customColorCount: 2,
+      backdropPattern: -1,
+      intensity: 1.0,
+      haze: 0.65,
+      bloom: 0.9,
+      reflect: 0.6,
+      strobeEn: true,
+      strobeAmt: 0.55,
+      sensitivity: 0.55,
+      truss: true,
+      ledwall: true,
+      crowd: true,
+      booth: true,
+      beamsOver: 0.55,
+      bpmLock: false,
+    };
+
+    // Rig fixtures
+    this.fixtures = buildPresetRig('festival');
+    this.act = new Float32Array(128).fill(1);
+    this.angS = new Float32Array(128);
+    this.tiltS = new Float32Array(128);
+    this.colS = Array.from({ length: 128 }, () => [1, 1, 1]);
+    this.cAS = [1, 0, 0.55];
+    this.cBS = [0, 0.78, 1];
+
+    // Show state
+    this.time = 0;
+    this.tb = 0;
+    this.tmv = 0;
+    this.bpm = 128;
+    this.beatPulse = 0;
+    this.beatNo = 0;
+    this.sinceBeat = 0;
+    this.sinceLook = 0;
+    this.lookBeats = 0;
+    this.L = 0.5;
+    this.Lmv = 0.5;
+    this.peak = 0.08;
+    this.bands = new Float32Array(NB);
+    this.bslow = new Float32Array(NB);
+    this.bass = 0;
+    this.mid = 0;
+    this.high = 0;
+    this.rms = 0;
+
+    // Section / Drop / Build-Up state
+    this.env = 0;
+    this.envPeak = 0.05;
+    this.lowTime = 0;
+    this.silence = 0;
+    this.inBreak = false;
+    this.retHits = 0;
+    this.retT = 0;
+    this.lastHit = 0;
+    this.prevBl = 0;
+    this.rollT = 0;
+    this.rollRef = 0.25;
+    this.cenAcc = 0;
+    this.cenHist = new Float32Array(16);
+    this.hiHist = new Float32Array(16);
+    this.buildConf = 0;
+    this.buildRecent = 0;
+    this.build = 0;
+    this.dropT = 100;
+    this.dropLvl = 0.85;
+    this.drops = 0;
+
+    // Layers (kick, bassline, mids, highs)
+    this.layV = new Float32Array(4);
+    this.layPk = new Float32Array(4).fill(0.05);
+    this.layLv = new Float32Array(4);
+    this.layMask = 0;
+    this.lookMask = 0;
+    this.layHold = 0;
+
+    // Song & Look identity
+    this.song = Math.floor(Math.random() * 80000) + 1;
+    this.songCount = 1;
+    this.songHue = ih(this.song, 1);
+    this.slot = 0;
+    this.look = 1;
+    this.lookL = 0.5;
+    this.songT = 0;
+    this.fp = new Float32Array(NB);
+    this.fpFast = new Float32Array(NB);
+    this.fpRef = new Float32Array(NB);
+    this.fpHaveRef = false;
+    this.fpHiT = 0;
+    this.fpFarT = 0;
+    this.bpmRef = 0;
+    this.bpmOffT = 0;
+    this.hadGap = false;
+    this.lastDemoCycle = 0;
+
+    // FX bursts & manual overrides
+    this.strobeBurst = 0;
+    this.strobeVal = 0;
+    this.blinder = 0;
+    this.co2 = 0;
+    this.fire = 0;
+    this.spark = 0;
+    this.ball = 0;
+    this.hatPulse = 0;
+    this.prevH = 0;
+    this.blackout = false;
+    this.black = 0;
+    this.freeze = false;
+    this.holdStrobe = false;
+    this.holdBlinder = false;
+    this.tapTimes = [];
+    this.phaseLabel = 'GROOVE'; // CHILL | GROOVE | ENERGY | BUILDUP | DROP | BLACKOUT
+
+    // Event hooks
+    this.onBeat = null;
+    this.onSectionChange = null;
+    this.onDrop = null;
+    this.onNewSong = null;
+
+    this._setLook();
+  }
+
+  async startMicAudio(deviceId = '') {
+    this.stopAudio();
+    const constraints = {
+      audio: {
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+      video: false,
+    };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    this._attachStream(stream, 'mic');
+  }
+
+  async startSystemAudio() {
+    this.stopAudio();
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: 160, height: 90, frameRate: 5 },
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+    const audioTracks = stream.getAudioTracks();
+    if (!audioTracks.length) {
+      stream.getTracks().forEach(t => t.stop());
+      throw new Error('Kein System-Audio freigegeben! Bitte im Teilen-Dialog „Systemaudio teilen“ anhaken.');
+    }
+    // Keep only audio tracks to save GPU/CPU
+    stream.getVideoTracks().forEach(t => t.stop());
+    const audioOnly = new MediaStream(audioTracks);
+    this._attachStream(audioOnly, 'system');
+  }
+
+  _attachStream(stream, mode) {
+    this.mediaStream = stream;
+    this.audioCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    this.analyser = this.audioCtx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0.15;
+    this.sourceNode = this.audioCtx.createMediaStreamSource(stream);
+    this.sourceNode.connect(this.analyser);
+    this.freqData = new Float32Array(this.analyser.frequencyBinCount);
+    this.timeData = new Float32Array(this.analyser.fftSize);
+    this.audioMode = mode;
+    stream.getAudioTracks()[0].addEventListener('ended', () => {
+      if (this.audioMode === mode) this.useDemoMode();
+    });
+  }
+
+  stopAudio() {
+    if (this.mediaStream) {
+      this.mediaStream.getTracks().forEach(t => t.stop());
+      this.mediaStream = null;
+    }
+    if (this.sourceNode) {
+      try { this.sourceNode.disconnect(); } catch (_) {}
+      this.sourceNode = null;
+    }
+    if (this.audioCtx) {
+      try { this.audioCtx.close(); } catch (_) {}
+      this.audioCtx = null;
+    }
+    this.analyser = null;
+  }
+
+  useDemoMode(bpm = this.demoBpm) {
+    this.stopAudio();
+    this.demoBpm = bpm;
+    this.audioMode = 'demo';
+    if (!this.settings.bpmLock) this.bpm = bpm;
+  }
+
+  tapBpm() {
+    const now = performance.now() / 1000;
+    if (this.tapTimes.length && now - this.tapTimes[this.tapTimes.length - 1] > 2.2) {
+      this.tapTimes = [];
+    }
+    this.tapTimes.push(now);
+    if (this.tapTimes.length > 6) this.tapTimes.shift();
+    if (this.tapTimes.length >= 2) {
+      let sum = 0;
+      for (let i = 1; i < this.tapTimes.length; i++) sum += this.tapTimes[i] - this.tapTimes[i - 1];
+      const avg = sum / (this.tapTimes.length - 1);
+      const bpm = clamp(60 / avg, 70, 190);
+      this.bpm = bpm;
+      this.period = 60 / bpm;
+      this.demoBpm = Math.round(bpm);
+      // Snap phase to downbeat
+      this.tb = Math.round(this.tb);
+      this.beatPulse = 1.0;
+    }
+  }
+
+  triggerDrop() {
+    this._fireDrop();
+    this.strobeBurst = 2.0;
+  }
+
+  nextLook() {
+    this.slot++;
+    this._setLook();
+    this.sinceLook = 0;
+    this.lookBeats = 0;
+  }
+
+  newSong(reason = 'auto') {
+    this.song = Math.floor(Math.random() * 89000) + 1;
+    this.songCount++;
+    // Guarantee a clearly distinct base hue (at least 85..165 deg shift around the color wheel)
+    this.songHue = frac(this.songHue + 0.24 + Math.random() * 0.22);
+    this.slot = 0;
+    this.drops = 0;
+    this.fpHaveRef = false;
+    this.fpHiT = 0;
+    this.fpFarT = 0;
+    this.fp.fill(0);
+    this.fpFast.fill(0);
+    this.bpmRef = 0;
+    this.bpmOffT = 0;
+    this.hadGap = false;
+    this.songT = 0;
+    this._setLook();
+    if (this.onNewSong) this.onNewSong({ songCount: this.songCount, reason, palette: this.getPalette() });
+  }
+
+  loadRigPreset(name) {
+    this.settings.preset = name;
+    this.fixtures = buildPresetRig(name);
+    this.act.fill(1);
+  }
+
+  _setLook() {
+    const cyc = [0, 1, 0, 2];
+    const sec = (this.L > 0.5 || this.dropT < 8.0) ? 1 : 0;
+    const arr = (this.layMask >> 1) & 7;
+    this.look = this.song * 1000 + sec * 100 + arr * 4 + (sec ? cyc[this.slot & 3] : (this.slot & 1));
+    this.lookMask = this.layMask;
+    this.layHold = 0;
+  }
+
+  _fireDrop() {
+    this.drops++;
+    this.dropT = 0;
+    this.dropLvl = this.drops === 1 ? 0.78 : (this.drops === 2 ? 0.90 : 1.0);
+    this.blinder = 1.0;
+    this.co2 = 1.0;
+    this.fire = 0.85;
+    this.spark = 1.0;
+    this.strobeBurst = Math.max(this.strobeBurst, 1.4);
+    this.slot = 0;
+    this.inBreak = false;
+    this.buildConf = 0;
+    this.build = 0;
+    this._setLook();
+    if (this.onDrop) this.onDrop();
+  }
+
+  _analyzeLive(dt) {
+    this.analyser.getFloatFrequencyData(this.freqData);
+    this.analyser.getFloatTimeDomainData(this.timeData);
+
+    let sumSq = 0;
+    for (let i = 0; i < this.timeData.length; i++) sumSq += this.timeData[i] * this.timeData[i];
+    const rms = Math.sqrt(sumSq / this.timeData.length);
+
+    const sr = this.audioCtx.sampleRate || 48000;
+    const binHz = sr / this.analyser.fftSize;
+    const bands = new Float32Array(NB);
+
+    for (let b = 0; b < NB; b++) {
+      const f0 = 40 * Math.pow(400, b / NB);
+      const f1 = 40 * Math.pow(400, (b + 1) / NB);
+      let i0 = Math.max(1, Math.floor(f0 / binHz));
+      let i1 = Math.min(this.freqData.length - 1, Math.max(i0 + 1, Math.floor(f1 / binHz)));
+      let linSum = 0;
+      for (let i = i0; i < i1; i++) {
+        const db = this.freqData[i];
+        const mag = Math.pow(10, clamp(db, -110, 0) / 20);
+        linSum += mag * mag;
+      }
+      const mag = Math.sqrt(linSum / (i1 - i0));
+      const db = 20 * Math.log10(mag + 1e-7);
+      const v = (db + 64 + b * 1.15) / 52;
+      bands[b] = clamp(v, 0, 1);
+    }
+
+    // Bass energy 40..160 Hz
+    const b0 = Math.max(1, Math.floor(40 / binHz));
+    const b1 = Math.min(this.freqData.length - 1, Math.floor(160 / binHz) + 1);
+    let bassE = 0;
+    for (let i = b0; i <= b1; i++) {
+      const m = Math.pow(10, clamp(this.freqData[i], -110, 0) / 20);
+      bassE += m * m;
+    }
+    const bassLin = Math.sqrt(bassE);
+
+    let avg = 0;
+    for (let i = 0; i < 86; i++) avg += this.bassHist[i];
+    avg /= 86;
+    this.bassHist[this.bassHistPos] = bassE;
+    this.bassHistPos = (this.bassHistPos + 1) % 86;
+
+    // Snare flux 180 Hz .. 2.5 kHz
+    const s0 = Math.max(1, Math.floor(180 / binHz));
+    const s1 = Math.min(s0 + 63, this.freqData.length - 1);
+    let sf = 0;
+    for (let i = s0; i <= s1; i++) {
+      const m = Math.pow(10, clamp(this.freqData[i], -110, 0) / 20);
+      const d = m - this.prevSnareMag[i - s0];
+      if (d > 0) sf += d;
+      this.prevSnareMag[i - s0] = m;
+    }
+    let sfa = 0;
+    for (let i = 0; i < 48; i++) sfa += this.sfHist[i];
+    sfa /= 48;
+    this.sfHist[this.sfPos] = sf;
+    this.sfPos = (this.sfPos + 1) % 48;
+
+    if (sf > sfa * 1.65 && sf > 0.002 && sf >= this.prevSf && (this.time - this.lastOnset) > 0.04) {
+      this.lastOnset = this.time;
+      for (let i = 0; i < 7; i++) this.onsetTimes[i] = this.onsetTimes[i + 1];
+      this.onsetTimes[7] = this.time;
+    }
+    this.prevSf = sf;
+
+    let roll = false;
+    let rollIoi = 1.0;
+    if (this.time - this.onsetTimes[7] < 0.5 && this.onsetTimes[3] > 0) {
+      let mn = 10, mx = 0, sum = 0;
+      for (let i = 4; i < 8; i++) {
+        const d = this.onsetTimes[i] - this.onsetTimes[i - 1];
+        if (d < mn) mn = d;
+        if (d > mx) mx = d;
+        sum += d;
+      }
+      rollIoi = sum / 4;
+      roll = mx < mn * 1.45 && rollIoi < 0.55 * this.period;
+    }
+
+    // Spectral centroid
+    let cs = 0, cw = 0;
+    for (let b = 0; b < NB; b++) {
+      cs += b * bands[b] * bands[b];
+      cw += bands[b] * bands[b];
+    }
+    const centroid = cw > 1e-4 ? cs / cw : 0;
+
+    // Beat trigger
+    const thr = 2.05 - this.settings.sensitivity * 0.85;
+    let beat = false;
+    if (bassE > avg * thr && bassE > 1.5e-5 && bassE > this.prevBassE && (this.time - this.lastBeatTime) > 0.26) {
+      beat = true;
+      const bdt = this.time - this.lastBeatTime;
+      this.lastBeatTime = this.time;
+      if (!this.settings.bpmLock && bdt > 0.25 && bdt < 2.0) {
+        let norm = bdt;
+        while (norm > 0.667) norm *= 0.5;
+        while (norm < 0.333) norm *= 2.0;
+        const k = Math.abs(norm - this.period) < this.period * 0.2 ? 0.22 : 0.07;
+        this.period += (norm - this.period) * k;
+        this.bpm = clamp(60 / this.period, 80, 185);
+      }
+    }
+    this.prevBassE = bassE;
+
+    return { bands, rms, bassLin, beat, roll, rollIoi, centroid };
+  }
+
+  _analyzeDemo(dt) {
+    // 64-beat realistic DJ cycle:
+    //  0..24: Groove / Verse
+    // 24..36: Breakdown (no kick, warm melody)
+    // 36..44: Build-Up (snare roll accelerating + riser!)
+    // 44..64: MASSIVE DROP!
+    const bps = (this.settings.bpmLock ? this.bpm : this.demoBpm) / 60;
+    if (!this.settings.bpmLock) {
+      this.bpm = this.demoBpm;
+      this.period = 60 / this.bpm;
+    }
+    const prevBeatIdx = Math.floor(this.tb);
+    const nextTb = this.tb + dt * bps;
+    const curBeatIdx = Math.floor(nextTb);
+    const beatPhase = frac(nextTb);
+    const cycBeat = ((curBeatIdx % 64) + 64) % 64;
+
+    const isBreak = cycBeat >= 24 && cycBeat < 36;
+    const isBuild = cycBeat >= 36 && cycBeat < 44;
+    const isDrop  = cycBeat >= 44;
+    const buildProg = isBuild ? (cycBeat - 36 + beatPhase) / 8 : 0;
+
+    const kickActive = !isBreak && (!isBuild || cycBeat < 42);
+    const beat = curBeatIdx > prevBeatIdx && kickActive;
+
+    const kickEnv = kickActive ? Math.exp(-beatPhase * 7.5) * (isDrop ? 1.0 : 0.78) : 0.04;
+    const hatEnv = (!isBreak ? Math.exp(-frac(nextTb * 2 + 0.5) * 14) * (isDrop ? 0.85 : 0.5) : 0.08);
+    const leadEnv = 0.35 + 0.3 * Math.sin(this.time * 2.1) + (isDrop ? 0.35 : 0);
+
+    const bands = new Float32Array(NB);
+    for (let b = 0; b < NB; b++) {
+      if (b < 4) {
+        bands[b] = clamp(kickEnv * (1 - b * 0.12) + (isDrop ? 0.18 : 0.06), 0, 1);
+      } else if (b < 10) {
+        bands[b] = clamp(leadEnv * (0.65 + 0.35 * Math.sin(this.time * (1.5 + b * 0.4))) + buildProg * 0.35, 0, 1);
+      } else {
+        bands[b] = clamp(hatEnv + buildProg * 0.55 + 0.12 * Math.sin(this.time * 7 + b), 0, 1);
+      }
+    }
+
+    const rms = isBreak ? 0.06 : isBuild ? 0.10 + buildProg * 0.10 : isDrop ? 0.24 : 0.14;
+    const bassLin = kickActive ? kickEnv * (isDrop ? 0.34 : 0.24) : 0.015;
+    const roll = isBuild;
+    const rollIoi = isBuild ? (0.28 - buildProg * 0.18) : 1.0;
+    const centroid = isBreak ? 5.5 : isBuild ? 6 + buildProg * 7.5 : isDrop ? 9.5 : 7.0;
+
+    return { bands, rms, bassLin, beat, roll, rollIoi, centroid };
+  }
+
+  step(dt) {
+    dt = clamp(dt, 0.001, 0.06);
+    if (this.freeze) return this.buildFrameState();
+
+    this.time += dt;
+    const live = this.audioMode !== 'demo' && this.analyser !== null;
+    const a = live ? this._analyzeLive(dt) : this._analyzeDemo(dt);
+
+    const { bands, rms, bassLin, beat, roll, rollIoi, centroid } = a;
+    this.rms = rms;
+
+    // Energy tracking
+    const em = (bands[0] + bands[1] + bands[2] + bands[3]) * 0.40 +
+               (bands[5] + bands[6] + bands[7] + bands[8]) * 0.35 +
+               (bands[11] + bands[12] + bands[13] + bands[14]) * 0.25;
+    this.peak *= Math.exp(-dt / 32);
+    if (em > this.peak) this.peak = em;
+    if (this.peak < 0.08) this.peak = 0.08;
+
+    const sound = rms > 0.0018;
+    let Lraw = sstep(0.28, 0.92, em / this.peak);
+    if (sound && Lraw < 0.22) Lraw = 0.22;
+    if (!sound) Lraw = 0;
+
+    // Break & DROP detection
+    this.env *= Math.exp(-dt * 2.2);
+    if (bassLin > this.env) this.env = bassLin;
+    this.envPeak *= Math.exp(-dt / 40);
+    if (this.env > this.envPeak) this.envPeak = this.env;
+    if (this.envPeak < 0.02) this.envPeak = 0.02;
+
+    const low = this.env < 0.22 * this.envPeak;
+    if (!sound) {
+      this.silence += dt;
+      if (this.silence > 3.0) this.lowTime = 0;
+    } else {
+      this.silence = 0;
+    }
+
+    const strong = this.env > 0.50 * this.envPeak;
+    if (low) {
+      if (sound || this.lowTime > 0) this.lowTime += dt;
+      this.retHits = 0;
+      this.retT = 0;
+      if (this.lowTime > 2.8 || (this.lowTime > 1.1 && this.buildRecent > 0)) {
+        this.inBreak = true;
+      }
+    } else if (this.inBreak) {
+      this.retT += dt;
+      const heard = this.buildRecent > 0;
+      const kedge = bassLin > 0.50 * this.envPeak && this.prevBl <= 0.50 * this.envPeak;
+      if ((beat || kedge) && (this.time - this.lastHit) > 0.2 && (heard ? strong : (this.env > 0.62 * this.envPeak && Lraw > 0.50))) {
+        this.retHits++;
+        this.lastHit = this.time;
+      }
+      if (this.retHits >= (heard ? 1 : 2)) {
+        if (this.dropT > 12 * 60 / this.bpm) this._fireDrop();
+        this.inBreak = false;
+        this.lowTime = 0;
+      } else if (this.retT > 4.0) {
+        this.inBreak = false;
+        this.lowTime = 0;
+      }
+    } else {
+      this.lowTime = 0;
+    }
+    if (this.silence > 3.0) this.inBreak = false;
+    this.prevBl = bassLin;
+
+    // Build-up (snare roll + brightness riser)
+    if (roll) {
+      if (this.rollT <= 0) this.rollRef = rollIoi;
+      this.rollT += dt;
+    } else {
+      this.rollT = 0;
+    }
+    const accel = this.rollT > 0 && rollIoi < 0.74 * this.rollRef;
+    const hr = (bands[11] + bands[12] + bands[13] + bands[14]) * 0.25;
+    this.cenAcc += dt;
+    if (this.cenAcc >= 0.25) {
+      this.cenAcc = 0;
+      for (let i = 0; i < 15; i++) {
+        this.cenHist[i] = this.cenHist[i + 1];
+        this.hiHist[i] = this.hiHist[i + 1];
+      }
+      this.cenHist[15] = centroid;
+      this.hiHist[15] = hr;
+    }
+    let upc = 0, uph = 0;
+    for (let i = 1; i < 16; i++) {
+      if (this.cenHist[i] > this.cenHist[i - 1] + 0.01) upc++;
+      if (this.hiHist[i] > this.hiHist[i - 1] + 0.002) uph++;
+    }
+    const riser = (upc >= 10 && this.cenHist[15] - this.cenHist[0] > 1.1) ||
+                  (uph >= 10 && this.hiHist[15] - this.hiHist[0] > 0.14);
+    const rolling = accel || (this.rollT > 1.2 && this.lowTime > 1.0);
+    if (rolling || (riser && (this.lowTime > 1.2 || this.rollT > 0.4))) {
+      this.buildConf += dt * (accel ? 2.0 : 1.1);
+    } else {
+      this.buildConf -= dt * 0.75;
+    }
+    this.buildConf = clamp(this.buildConf, 0, 4);
+    if (this.buildConf > 0.9) this.buildRecent = 4.0;
+    else if (this.buildRecent > 0) this.buildRecent -= dt;
+    this.build = this.buildConf > 0.9 ? clamp(0.35 + (this.buildConf - 0.9) / 3.1, 0, 1) : 0;
+
+    // Song change detection (works for track skips, pauses, DJ crossfades & BPM changes)
+    this.songT += dt;
+    if (live) {
+      // 1. Track pause / skip gap: > 0.85s silence after playing >= 6s -> switch colors when next song enters
+      if (this.silence > 0.85 && this.songT > 6.0) {
+        this.hadGap = true;
+      }
+      if (this.hadGap && sound && this.songT > 6.0) {
+        this.newSong('gap');
+      }
+
+      // 2. BPM shift detection (e.g. mixing into a faster/slower track)
+      if (sound && this.songT > 10.0) {
+        if (this.bpmRef <= 0) this.bpmRef = this.bpm;
+        if (Math.abs(this.bpm - this.bpmRef) > this.bpmRef * 0.045) {
+          this.bpmOffT += dt;
+        } else {
+          this.bpmOffT = Math.max(0, this.bpmOffT - dt * 1.5);
+        }
+        if (this.bpmOffT > 4.0) {
+          this.newSong('bpm');
+        }
+      }
+
+      // 3. Spectral timbre shift (continuous beatmatched DJ crossfade with zero silence!)
+      if (sound && this.L > 0.25) {
+        let sum = 0;
+        for (let i = 0; i < NB; i++) sum += this.bslow[i];
+        if (sum > 0.04) {
+          const kSlow = 1 - Math.exp(-dt / 8.0);
+          const kFast = 1 - Math.exp(-dt / 3.0);
+          for (let i = 0; i < NB; i++) {
+            const norm = this.bslow[i] / sum;
+            this.fp[i] += (norm - this.fp[i]) * kSlow;
+            this.fpFast[i] += (norm - this.fpFast[i]) * kFast;
+          }
+          this.fpHiT += dt;
+          if (!this.fpHaveRef && this.fpHiT > 8.0) {
+            this.fpRef.set(this.fp);
+            this.fpHaveRef = true;
+            this.fpFarT = 0;
+          } else if (this.fpHaveRef) {
+            let d = 0;
+            for (let i = 0; i < NB; i++) d += Math.abs(this.fpFast[i] - this.fpRef[i]);
+            if (d > 0.24) this.fpFarT += dt;
+            else if (this.fpFarT > 0) this.fpFarT = Math.max(0, this.fpFarT - dt * 1.5);
+          }
+        }
+      }
+      if (this.fpHaveRef && this.songT > 16.0 && (this.fpFarT > 7.5 || (this.fpFarT > 4.5 && this.lowTime > 1.2))) {
+        this.newSong('timbre');
+      }
+    } else {
+      // Demo mode: rotate song colors every full 64-beat cycle (~30s at 128 BPM)
+      const demoCycle = Math.floor(this.tb / 64);
+      if (demoCycle > this.lastDemoCycle) {
+        this.lastDemoCycle = demoCycle;
+        this.newSong('demo');
+      }
+    }
+
+    // Smooth bands & layers
+    const hraw = (bands[11] + bands[12] + bands[13] + bands[14]) * 0.25;
+    if (hraw - this.prevH > 0.09) this.hatPulse = 1.0;
+    this.prevH = hraw;
+    this.hatPulse *= Math.exp(-dt * 20);
+
+    for (let i = 0; i < NB; i++) {
+      const k = bands[i] > this.bands[i] ? 30 : 6;
+      this.bands[i] += (bands[i] - this.bands[i]) * (1 - Math.exp(-dt * k));
+      this.bslow[i] += (this.bands[i] - this.bslow[i]) * (1 - Math.exp(-dt / 3));
+    }
+    this.bass = (this.bands[0] + this.bands[1] + this.bands[2] + this.bands[3]) * 0.25;
+    this.mid  = (this.bands[5] + this.bands[6] + this.bands[7] + this.bands[8] + this.bands[9]) * 0.2;
+    this.high = (this.bands[11] + this.bands[12] + this.bands[13] + this.bands[14]) * 0.25;
+    this.L += (Lraw - this.L) * (1 - Math.exp(-dt * (Lraw > this.L ? 5.0 : 0.9)));
+
+    // 4 instrument layers
+    const braw = (bands[2] + bands[3]) * 0.5;
+    this.layV[1] += (braw - this.layV[1]) * (1 - Math.exp(-dt * (braw < this.layV[1] ? 12 : 1.2)));
+    const layIn = [
+      this.env,
+      this.layV[1],
+      (this.bslow[6] + this.bslow[7] + this.bslow[8] + this.bslow[9]) * 0.25,
+      (this.bslow[11] + this.bslow[12] + this.bslow[13] + this.bslow[14]) * 0.25,
+    ];
+    for (let k = 0; k < 4; k++) {
+      if (k !== 1) this.layV[k] += (layIn[k] - this.layV[k]) * (1 - Math.exp(-dt / 0.8));
+      this.layPk[k] *= Math.exp(-dt / 90);
+      if (this.layV[k] > this.layPk[k]) this.layPk[k] = this.layV[k];
+      const rel = this.layPk[k] > 0.004 ? this.layV[k] / this.layPk[k] : 0;
+      let on = Boolean((this.layMask >> k) & 1);
+      if (!on && rel > 0.58) on = true;
+      else if (on && rel < 0.32) on = false;
+      if (!sound) on = false;
+      this.layMask = (this.layMask & ~(1 << k)) | ((on ? 1 : 0) << k);
+      this.layLv[k] += ((on ? 1 : 0) - this.layLv[k]) * (1 - Math.exp(-dt * 1.5));
+    }
+    if ((this.layMask & 14) !== (this.lookMask & 14)) this.layHold += dt;
+    else this.layHold = 0;
+
+    // Mirror ball in breaks
+    const dropb = this.dropT * this.bpm / 60;
+    const bt = ((this.inBreak || this.L < 0.36) && sound && this.build < 0.02 && dropb > 16) ? 1 : 0;
+    this.ball += (bt - this.ball) * (1 - Math.exp(-dt * (bt > this.ball ? 0.7 : 3.0)));
+
+    // Beat clock with soft phase lock
+    this.tb += dt * this.bpm / 60;
+    this.tmv += dt * this.bpm / 60;
+    const errMv = this.tb - this.tmv;
+    if (Math.abs(errMv) > 1.5) this.tmv = this.tb;
+    else this.tmv += errMv * (1 - Math.exp(-dt * 1.5));
+    this.Lmv += (this.L - this.Lmv) * (1 - Math.exp(-dt / 4));
+
+    this.beatPulse *= Math.exp(-dt * 7.0);
+    this.sinceBeat += dt;
+    this.sinceLook += dt;
+    this.dropT += dt;
+
+    if (beat) {
+      const err = Math.round(this.tb) - this.tb;
+      this.tb += err * 0.35;
+      this.beatPulse = 1.0;
+      this.sinceBeat = 0;
+      this.beatNo++;
+      this.lookBeats++;
+
+      if (this.onBeat) {
+        this.onBeat({
+          beatNo: this.beatNo,
+          isDownbeat: (this.beatNo % 4) === 0,
+          bpm: this.bpm,
+        });
+      }
+
+      if (this.beatNo % 4 === 0 && this.layHold > 1.2 && this.lookBeats >= 8 && dropb > 8) {
+        this.slot = 0;
+        this._setLook();
+        this.sinceLook = 0;
+        this.lookBeats = 0;
+        this.lookL = this.L;
+      }
+
+      if (this.beatNo % 8 === 0) {
+        const moved = Math.abs(this.L - this.lookL) > 0.18;
+        if ((this.lookBeats >= 16 && moved) || this.lookBeats >= 48) {
+          this.slot++;
+          this._setLook();
+          this.sinceLook = 0;
+          this.lookBeats = 0;
+          this.lookL = this.L;
+        }
+        if (this.L > 0.6 && this.beatNo % 16 === 0) {
+          const m = Math.floor(this.beatNo / 16) % 4;
+          if (m === 0) this.blinder = 0.72;
+          else if (m === 1) this.co2 = 1.0;
+          else if (m === 2) this.spark = 1.0;
+          else this.fire = 1.0;
+        }
+      }
+    }
+
+    if (this.sinceBeat > 4.0 && this.sinceLook > 12.0) {
+      this.slot++;
+      this._setLook();
+      this.sinceLook = 0;
+    }
+
+    // Decays
+    this.blinder *= Math.exp(-dt * 2.4);
+    if (this.holdBlinder) this.blinder = 1.0;
+    this.co2 = clamp(this.co2 - dt / 1.4, 0, 1);
+    this.fire = clamp(this.fire - dt / 1.1, 0, 1);
+    this.spark = clamp(this.spark - dt / 3.2, 0, 1);
+    if (this.strobeBurst > 0) this.strobeBurst = Math.max(0, this.strobeBurst - dt);
+
+    // Strobe computation
+    let sv = 0;
+    if (this.holdStrobe || this.strobeBurst > 0) {
+      sv = frac(this.time * 15) < 0.45 ? 1.0 : 0.0;
+    } else if (this.build > 0.02) {
+      const rate = Math.pow(2, Math.floor(this.build * 2.99));
+      sv = (this.build > 0.35 && frac(this.tb * rate) < 0.22) ? 0.35 + 0.65 * this.build : 0;
+    } else if (this.L > 0.7 && ih(this.look, 933) < this.settings.strobeAmt) {
+      const smode = Math.floor(ih(this.look, 540) * 3.999);
+      if (smode === 0) sv = (this.beatPulse > 0.6 && this.beatNo % 4 === 0) ? 1 : 0;
+      else if (smode === 1) sv = (frac(this.tb * 2) < 0.16 && (this.tb % 8) >= 6) ? 1 : 0;
+      else if (smode === 2) sv = ((this.tb % 16) >= 14 && frac(this.tb * 4) < 0.4) ? 1 : 0;
+      else sv = ((this.tb % 8) >= 7 && frac(this.tb * 2) < 0.22) ? 1 : 0;
+    }
+    sv *= clamp(this.settings.strobeAmt * 1.8, 0, 1.5);
+    if (!this.settings.strobeEn && !this.holdStrobe) sv = 0;
+    this.strobeVal = clamp(sv, 0, 1);
+
+    // Blackout / silence fade
+    const quiet = this.silence > 1.2 && live;
+    const btBlk = (this.blackout || quiet) ? 1 : 0;
+    this.black += (btBlk - this.black) * (1 - Math.exp(-dt * (this.blackout ? 14 : 3)));
+
+    // Musical Phase classification (drives Wolfmix MK2 Auto-Presets!)
+    let nextPhase = 'GROOVE';
+    if (this.blackout || this.black > 0.85) nextPhase = 'BLACKOUT';
+    else if (this.holdStrobe || this.strobeBurst > 0.2) nextPhase = 'STROBE';
+    else if (this.holdBlinder || this.blinder > 0.65) nextPhase = 'BLINDER';
+    else if (dropb < 16 && this.dropT < 12) nextPhase = 'DROP';
+    else if (this.build > 0.25) nextPhase = 'BUILDUP';
+    else if (this.inBreak || this.L < 0.36) nextPhase = 'CHILL';
+    else if (this.L > 0.68) nextPhase = 'ENERGY';
+
+    if (nextPhase !== this.phaseLabel) {
+      const prev = this.phaseLabel;
+      this.phaseLabel = nextPhase;
+      if (this.onSectionChange) this.onSectionChange(nextPhase, prev);
+    }
+
+    return this.buildFrameState(dt);
+  }
+
+  getPalette() {
+    if (this.settings.palette === -2) {
+      const arr = Array.isArray(this.settings.customColors) ? this.settings.customColors : ['#ff0066', '#00c8ff', '#ffaa00'];
+      const cnt = clamp(Number(this.settings.customColorCount) || 2, 1, 3);
+      const c1 = hexToRgb01(arr[0] || '#ff0066');
+      const c2 = cnt >= 2 ? hexToRgb01(arr[1] || '#00c8ff') : c1;
+      const c3 = cnt >= 3 ? hexToRgb01(arr[2] || '#ffaa00') : c2;
+      const cAcc = cnt >= 3 ? c3 : [1.0, 0.96, 0.90];
+      return [c1, c2, c3, cAcc];
+    }
+    if (this.settings.palette >= 0 && this.settings.palette < PALETTES.length) {
+      return PALETTES[this.settings.palette].cols;
+    }
+    return genPalette(this.song, this.songHue);
+  }
+
+  buildFrameState(dt = 0.016) {
+    const pal = this.getPalette();
+    const cA = pal[0];
+    const cB = pal[1];
+    const cT = pal[2];
+    const cAcc = pal[3];
+
+    const kw = 1 - Math.exp(-dt * 4);
+    for (let j = 0; j < 3; j++) {
+      this.cAS[j] += (cA[j] - this.cAS[j]) * kw;
+      this.cBS[j] += (cB[j] - this.cBS[j]) * kw;
+    }
+
+    const master = this.settings.intensity * (1 - this.black);
+    const dropb = this.dropT * this.bpm / 60;
+    const dens = clamp(
+      Math.max(0.18 + 0.68 * Math.pow(this.L, 1.2), this.dropLvl * (1 - sstep(8, 24, dropb))),
+      0.14, 1.0
+    );
+
+    const n = this.fixtures.length;
+    const states = new Array(n);
+    const ka = 1 - Math.exp(-dt * 14);
+    const kc = 1 - Math.exp(-dt * 9);
+
+    // Generative movement parameters from look seed
+    const wave = Math.floor(ih(this.look, 10) * 5);
+    const mFreq = [0.125, 0.25, 0.5, 0.375][Math.floor(ih(this.look, 11) * 4)] * (this.Lmv < 0.4 ? 0.5 : 1.0);
+    const mAmp = (0.35 + 0.55 * this.Lmv) * (0.55 + 0.45 * ih(this.look, 12));
+    const spread = (ih(this.look, 13) - 0.5) * 1.4;
+    const fan = (ih(this.look, 14) - 0.5) * 0.9;
+    const chaseMode = Math.floor(ih(this.look, 15) * 4);
+
+    // Summary group levels for MIDI CC & DMX Patcher
+    let sumHeads = 0, cntHeads = 0;
+    let sumWash  = 0, cntWash  = 0;
+    let sumBars  = 0, cntBars  = 0;
+    let avgPan = 0.5, avgTilt = 0.5;
+
+    for (let i = 0; i < n; i++) {
+      const f = this.fixtures[i];
+      const normX = f.x - 0.5;
+      const symIdx = Math.abs(normX) * 2; // 0 = center, 1 = outer edge
+      const mirrorSign = f.x >= 0.5 ? -1 : 1;
+
+      let ang = f.a * D2R;
+      let tilt = 0.35;
+      let inten = master;
+      let col = (i % 2 === 0) ? this.cAS : this.cBS;
+
+      if (f.t === 0 || f.t === 9) {
+        // Moving Head Beam / Spot
+        const phase = this.tmv * mFreq * PI * 2 + symIdx * spread * PI;
+        let offset = 0;
+        if (wave === 0) offset = Math.sin(phase) * mAmp;
+        else if (wave === 1) offset = Math.sin(phase) * Math.cos(phase * 0.5) * mAmp;
+        else if (wave === 2) offset = (2 * Math.abs(2 * frac(phase / (2 * PI)) - 1) - 1) * mAmp;
+        else if (wave === 3) offset = Math.sin(this.tmv * mFreq * PI * 2) * mAmp * (i % 2 === 0 ? 1 : -1);
+        else offset = Math.sin(phase * 0.5) * mAmp;
+
+        const targetAng = f.a * D2R + (offset + fan * symIdx) * mirrorSign * 0.72;
+        const targetTilt = clamp(0.30 + 0.55 * (0.5 + 0.5 * Math.cos(phase * 0.75 + i * 0.3)) * (0.4 + 0.6 * this.L), 0.08, 1.0);
+
+        if (this.angS[i] === 0) this.angS[i] = targetAng;
+        this.angS[i] += (targetAng - this.angS[i]) * ka;
+        this.tiltS[i] += (targetTilt - this.tiltS[i]) * ka;
+        ang = this.angS[i];
+        tilt = this.tiltS[i];
+
+        // Rhythmic dimmer pulse
+        let dim = 0.32 + 0.68 * this.L;
+        if (chaseMode === 1) dim *= 0.35 + 0.65 * this.beatPulse;
+        else if (chaseMode === 2) dim *= ((Math.floor(this.tb * 2) + i) % 2 === 0) ? 1.0 : 0.25;
+        else if (chaseMode === 3) dim *= 0.5 + 0.5 * Math.sin(this.tb * PI + symIdx * 3);
+        if (this.build > 0.1) dim = 0.25 + 0.75 * this.build;
+        if (dropb < 8) dim = Math.max(dim, 0.9);
+        inten = dim * master;
+        col = (symIdx < 0.45) ? this.cAS : this.cBS;
+        if (f.t === 9 && this.hatPulse > 0.4) col = cAcc;
+
+        sumHeads += inten;
+        cntHeads++;
+        avgPan = clamp(0.5 + ((ang - f.a * D2R) / 1.4), 0, 1);
+        avgTilt = tilt;
+      } else if (f.t === 1 || f.t === 8) {
+        // Wash / Front PAR
+        const pulse = 0.35 + 0.45 * this.bass + 0.25 * this.beatPulse;
+        inten = pulse * (0.4 + 0.6 * this.L) * master;
+        col = (i % 2 === 0) ? this.cBS : cT;
+        sumWash += inten;
+        cntWash++;
+      } else if (f.t === 2) {
+        // Strobe
+        inten = this.strobeVal * master;
+        col = COLD;
+      } else if (f.t === 3) {
+        // Laser
+        const active = (this.L > 0.45 || this.build > 0.3 || dropb < 16) ? 1 : 0.15;
+        ang = f.a * D2R + Math.sin(this.tmv * 0.5 * PI + i) * 0.45 * mirrorSign;
+        inten = active * (0.45 + 0.55 * this.mid + 0.35 * this.beatPulse) * master;
+        col = ih(this.look, 77 + i) > 0.5 ? this.cAS : this.cBS;
+      } else if (f.t === 4 || f.t === 12 || f.t === 13) {
+        // LED Bar / Sunstrip (Halogen) / Pixel Matrix
+        const baseInten = (0.30 + 0.70 * Math.max(this.high, this.beatPulse * 0.85)) * (0.35 + 0.65 * this.L) * master;
+        if (f.t === 12) {
+          // Halogen Sunstrip also acts as a warm Blinder on Hold-Blinder (F), Build-Up & Drops
+          const blinderAmt = clamp(this.blinder * 1.25 + (this.build > 0.35 ? (this.build - 0.35) * 1.2 : 0), 0, 1.35) * master;
+          inten = Math.max(baseInten * 0.75, blinderAmt);
+          col = WARM;
+        } else {
+          inten = baseInten;
+          col = i % 2 === 0 ? this.cAS : this.cBS;
+        }
+        sumBars += inten;
+        cntBars++;
+      } else if (f.t === 5) {
+        // Blinder
+        inten = clamp(this.blinder + (this.build > 0.6 ? (this.build - 0.6) * 1.4 : 0), 0, 1) * master;
+        col = WARM;
+      } else if (f.t === 6) {
+        // CO2
+        inten = this.co2 * master;
+        col = COLD;
+      } else if (f.t === 7) {
+        // Flame
+        inten = this.fire * master;
+        col = [1.0, 0.45, 0.08];
+      } else if (f.t === 10) {
+        // Spark
+        inten = this.spark * master;
+        col = [1.0, 0.78, 0.35];
+      } else if (f.t === 11) {
+        // Mirror Ball
+        inten = this.ball * master;
+        col = WHITE;
+      }
+
+      // Density gating (keep some groups breathing at low energy; halogen sunstrips stay active on blinder)
+      let gate = 1.0;
+      const bypassGate = f.t === 5 || f.t === 6 || f.t === 7 || f.t === 10 || f.t === 11 || f.t === 2 || (f.t === 12 && (this.blinder > 0.1 || this.build > 0.3));
+      if (!bypassGate) {
+        if (dens < 0.85 && ih(this.look, 300 + f.t * 17 + Math.round(symIdx * 4)) > dens + 0.15) {
+          gate = 0.0;
+        }
+      }
+      this.act[i] += (gate - this.act[i]) * (f.t === 2 ? 0.4 : 0.08);
+      inten *= this.act[i];
+
+      // LED Moving Heads & KLS Washes snap to crisp white strobe during active strobe bursts / Hold Strobe
+      const ledStrobeActive = (this.holdStrobe || this.strobeBurst > 0) && (f.t === 0 || f.t === 1 || f.t === 8 || f.t === 9);
+      if (ledStrobeActive) {
+        col = COLD;
+        inten = this.strobeVal * master * 1.25;
+        for (let j = 0; j < 3; j++) this.colS[i][j] = col[j];
+      } else {
+        for (let j = 0; j < 3; j++) {
+          this.colS[i][j] += (col[j] - this.colS[i][j]) * kc;
+        }
+      }
+
+      states[i] = {
+        ang,
+        tilt,
+        inten: clamp(inten, 0, 1.35),
+        col: [this.colS[i][0], this.colS[i][1], this.colS[i][2]],
+      };
+    }
+
+    return {
+      time: this.time,
+      tb: this.tb,
+      bpm: this.bpm,
+      beatNo: this.beatNo,
+      beatPulse: this.beatPulse,
+      L: this.L,
+      bass: this.bass,
+      mid: this.mid,
+      high: this.high,
+      rms: this.rms,
+      bands: Array.from(this.bands),
+      build: this.build,
+      dropT: this.dropT,
+      inBreak: this.inBreak,
+      blinder: this.blinder,
+      strobeVal: this.strobeVal,
+      co2: this.co2,
+      fire: this.fire,
+      spark: this.spark,
+      ball: this.ball,
+      black: this.black,
+      blackout: this.blackout,
+      look: this.look,
+      song: this.song,
+      phaseLabel: this.phaseLabel,
+      cA: [...this.cAS],
+      cB: [...this.cBS],
+      cAcc: [...cAcc],
+      master,
+      groups: {
+        master,
+        heads: cntHeads ? clamp(sumHeads / cntHeads, 0, 1) : master * this.L,
+        wash:  cntWash  ? clamp(sumWash  / cntWash,  0, 1) : master * this.bass,
+        bars:  cntBars  ? clamp(sumBars  / cntBars,  0, 1) : master * this.high,
+        strobe: clamp(this.strobeVal * master, 0, 1),
+        pan: avgPan,
+        tilt: avgTilt,
+      },
+      settings: this.settings,
+      states,
+    };
+  }
+}
