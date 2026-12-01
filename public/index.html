@@ -27,10 +27,11 @@
 
       <div class="phase-badge" id="phaseBadge" data-phase="GROOVE">GROOVE</div>
 
-      <button type="button" class="btn-primary" id="openBackdropBtn" title="Reines Vollbild-Visual für Beamer / LED-Wand">Beamer-Visual (LED-Wand)</button>
-      <button type="button" class="btn-sm" id="openVisualBtn" title="Virtuelle Festival-Bühne mit Lampen & Publikum">Virtuelle Bühne</button>
-      <button type="button" class="btn-sm" id="copyObsBtn" title="Beamer-Visual URL für OBS Browser-Quelle kopieren">Beamer-URL</button>
-      <button type="button" class="btn-accent btn-sm" id="openGuideBtn">Setup-Guide</button>
+      <button type="button" class="btn-primary" id="openBackdropBtn" data-i18n="top.backdrop" title="Reines Vollbild-Visual für Beamer / LED-Wand">Beamer-Visual (LED-Wand)</button>
+      <button type="button" class="btn-sm" id="openVisualBtn" data-i18n="top.virtual_stage" title="Virtuelle Festival-Bühne mit Lampen & Publikum">Virtuelle Bühne</button>
+      <button type="button" class="btn-sm" id="copyObsBtn" data-i18n="top.beamer_url" title="Beamer-Visual URL für OBS Browser-Quelle kopieren">Beamer-URL</button>
+      <button type="button" class="btn-accent btn-sm" id="openGuideBtn" data-i18n="top.guide">Setup-Guide</button>
+      <button type="button" class="btn-sm" id="langToggleBtn" title="Sprache wechseln / Switch language (DE / EN)">DE / EN</button>
     </div>
   </header>
 
@@ -42,7 +43,7 @@
           <canvas id="previewCanvas" width="1280" height="720"></canvas>
           <div class="stage-overlay-bar">
             <span class="stage-chip" id="previewStatus">Demo 128 BPM • Visual-Clients: 0</span>
-            <span class="stage-chip" id="editHintChip" hidden>Edit-Modus: Ziehen = Verschieben • Rechtsklick = Neu/Löschen • Rad = Drehen</span>
+            <span class="stage-chip" id="editHintChip" data-i18n="stage.edit_hint" hidden>Edit-Modus: Ziehen = Verschieben • Rechtsklick = Neu/Löschen • Rad = Drehen</span>
           </div>
         </div>
 
@@ -50,15 +51,15 @@
           <div class="spectrum-bars" id="spectrumBars" aria-label="16-Band Audio-Spektrum"></div>
           <div class="meter-stack">
             <div class="meter-row">
-              <span>Energie</span>
+              <span data-i18n="meter.energy">Energie</span>
               <div class="meter-track"><div class="meter-fill" id="meterEnergy"></div></div>
             </div>
             <div class="meter-row">
-              <span>Bass</span>
+              <span data-i18n="meter.bass">Bass</span>
               <div class="meter-track"><div class="meter-fill bass" id="meterBass"></div></div>
             </div>
             <div class="meter-row">
-              <span>Build-Up</span>
+              <span data-i18n="meter.build">Build-Up</span>
               <div class="meter-track"><div class="meter-fill build" id="meterBuild"></div></div>
             </div>
           </div>
@@ -68,26 +69,26 @@
       <!-- Compact Live Sliders directly beneath the Stage Monitor -->
       <div class="card">
         <div class="card-header">
-          <h2 class="card-title">Live Output &amp; LED-Wand</h2>
+          <h2 class="card-title" data-i18n="live.output_title">Live Output &amp; LED-Wand</h2>
           <span style="font-size:12px;color:var(--text-dim)" id="audioModeLabel">Modus: Demo-Show</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:10px">
           <label class="slider-row">
-            <span>Master Intensität</span>
+            <span data-i18n="live.master_intensity">Master Intensität</span>
             <input type="range" id="slIntensity" min="0" max="150" value="100">
             <output id="outIntensity">100%</output>
           </label>
           <label class="slider-row">
-            <span>Strobo-Stärke</span>
+            <span data-i18n="live.strobe_amt">Strobo-Stärke</span>
             <input type="range" id="slStrobeAmt" min="0" max="100" value="55">
             <output id="outStrobeAmt">55%</output>
           </label>
           <label class="row-inline" style="font-size:13px">
-            <span style="color:var(--text-dim);min-width:132px">Beamer / LED-Wand:</span>
+            <span style="color:var(--text-dim);min-width:132px" data-i18n="live.backdrop_label">Beamer / LED-Wand:</span>
             <select id="backdropPatternSelect" style="flex:1" aria-label="LED-Wand Visual Muster"></select>
           </label>
           <label class="row-inline" style="font-size:13px">
-            <span style="color:var(--text-dim);min-width:132px">MH Bewegung:</span>
+            <span style="color:var(--text-dim);min-width:132px" data-i18n="live.move_label">MH Bewegung:</span>
             <select id="movePatternSelect" style="flex:1" aria-label="Moving Head Bewegungs-Figur"></select>
           </label>
         </div>
@@ -107,8 +108,8 @@
       <div class="tab-pane active" id="tab-live">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Live Performance Pads</h2>
-            <span style="font-size:11px;color:var(--text-dim)">Hotkeys aktiv</span>
+            <h2 class="card-title" data-i18n="live.pads_title">Live Performance Pads</h2>
+            <span style="font-size:11px;color:var(--text-dim)" data-i18n="live.hotkeys_active">Hotkeys aktiv</span>
           </div>
           <div class="pad-grid">
             <button type="button" class="pad pad-drop" id="padDrop">
@@ -144,20 +145,20 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Live Farben (1–3 Farben)</h2>
+            <h2 class="card-title" data-i18n="live.colors_title">Live Farben (1–3 Farben)</h2>
             <span style="font-size:11px;color:var(--text-dim)" id="colorModeLabel">Auto (pro Song)</span>
           </div>
 
           <div class="color-mode-bar" role="group" aria-label="Farbmodus">
-            <button type="button" class="btn-sm" id="btnColorAuto">Auto</button>
-            <button type="button" class="btn-sm" id="btnColor1">1 Farbe</button>
-            <button type="button" class="btn-sm" id="btnColor2">2 Farben</button>
-            <button type="button" class="btn-sm" id="btnColor3">3 Farben</button>
+            <button type="button" class="btn-sm" id="btnColorAuto" data-i18n="live.color_auto">Auto</button>
+            <button type="button" class="btn-sm" id="btnColor1" data-i18n="live.color_1">1 Farbe</button>
+            <button type="button" class="btn-sm" id="btnColor2" data-i18n="live.color_2">2 Farben</button>
+            <button type="button" class="btn-sm" id="btnColor3" data-i18n="live.color_3">3 Farben</button>
           </div>
 
           <div class="color-slots" id="colorSlots"></div>
 
-          <h3 class="card-title" style="margin:10px 0 8px">Schnell-Paletten</h3>
+          <h3 class="card-title" style="margin:10px 0 8px" data-i18n="live.quick_palettes">Schnell-Paletten</h3>
           <div class="palette-grid" id="paletteGrid"></div>
         </div>
       </div>
@@ -166,14 +167,14 @@
       <div class="tab-pane" id="tab-setup">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Audio-Quelle (steuert Lichtshow + Visuals)</h2>
+            <h2 class="card-title" data-i18n="setup.audio_title">Audio-Quelle (steuert Lichtshow + Visuals)</h2>
           </div>
           <div class="audio-strip">
-            <button type="button" class="btn-primary btn-sm" id="btnSystemAudio">System- / DJ-Audio aufnehmen</button>
+            <button type="button" class="btn-primary btn-sm" id="btnSystemAudio" data-i18n="setup.system_audio">System- / DJ-Audio aufnehmen</button>
             <select id="audioDeviceSelect" style="flex:1;min-width:170px" aria-label="Audio-Eingangsgerät">
               <option value="">Audio-Eingang / Line-In wählen...</option>
             </select>
-            <button type="button" class="btn-sm" id="btnMicAudio">Eingang starten</button>
+            <button type="button" class="btn-sm" id="btnMicAudio" data-i18n="setup.start_input">Eingang starten</button>
             <button type="button" class="btn-sm btn-active" id="btnDemoAudio">Demo 128 BPM</button>
             <button type="button" class="btn-sm" id="btnDemoFast">Demo 142 BPM</button>
           </div>
@@ -181,11 +182,11 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Bühnen-Preset &amp; Rig-Editor</h2>
+            <h2 class="card-title" data-i18n="setup.rig_title">Bühnen-Preset &amp; Rig-Editor</h2>
             <div class="row-inline">
-              <button type="button" class="btn-sm" id="saveRigBtn" title="Aktuelles Rig dauerhaft als eigenes Preset speichern">Rig speichern</button>
-              <button type="button" class="btn-sm" id="deleteRigBtn" hidden title="Ausgewähltes eigenes Rig löschen">Löschen</button>
-              <button type="button" class="btn-sm" id="toggleEditBtn">Rig bearbeiten</button>
+              <button type="button" class="btn-sm" id="saveRigBtn" data-i18n="setup.save_rig" title="Aktuelles Rig dauerhaft als eigenes Preset speichern">Rig speichern</button>
+              <button type="button" class="btn-sm" id="deleteRigBtn" data-i18n="setup.delete" hidden title="Ausgewähltes eigenes Rig löschen">Löschen</button>
+              <button type="button" class="btn-sm" id="toggleEditBtn" data-i18n="setup.edit_rig">Rig bearbeiten</button>
             </div>
           </div>
           <div class="row-inline" style="margin-bottom:10px">
@@ -203,17 +204,17 @@
 
           <div style="display:flex;flex-direction:column;gap:9px">
             <label class="slider-row">
-              <span>Nebel / Haze</span>
+              <span data-i18n="setup.haze">Nebel / Haze</span>
               <input type="range" id="slHaze" min="0" max="100" value="65">
               <output id="outHaze">65%</output>
             </label>
             <label class="slider-row">
-              <span>Beat-Empfindlichkeit</span>
+              <span data-i18n="setup.sensitivity">Beat-Empfindlichkeit</span>
               <input type="range" id="slSens" min="0" max="100" value="55">
               <output id="outSens">55%</output>
             </label>
             <label class="slider-row">
-              <span>Bodenreflexion</span>
+              <span data-i18n="setup.reflect">Bodenreflexion</span>
               <input type="range" id="slReflect" min="0" max="100" value="60">
               <output id="outReflect">60%</output>
             </label>
@@ -222,24 +223,24 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Bühnenelemente, DJ-Logo &amp; Cam</h2>
+            <h2 class="card-title" data-i18n="setup.stage_elements">Bühnenelemente, DJ-Logo &amp; Cam</h2>
           </div>
           <div class="toggle-grid" style="margin-bottom:12px">
-            <label class="toggle-item"><input type="checkbox" id="chkLedwall" checked><span>LED-Wand</span></label>
-            <label class="toggle-item"><input type="checkbox" id="chkTruss" checked><span>Traversen</span></label>
-            <label class="toggle-item"><input type="checkbox" id="chkBooth" checked><span>DJ-Pult</span></label>
-            <label class="toggle-item"><input type="checkbox" id="chkCrowd" checked><span>Publikum</span></label>
-            <label class="toggle-item"><input type="checkbox" id="chkStrobe" checked><span>Auto-Strobos</span></label>
-            <label class="toggle-item"><input type="checkbox" id="chkCam"><span>DJ-Webcam</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkLedwall" checked><span data-i18n="setup.ledwall">LED-Wand</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkTruss" checked><span data-i18n="setup.truss">Traversen</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkBooth" checked><span data-i18n="setup.booth">DJ-Pult</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkCrowd" checked><span data-i18n="setup.crowd">Publikum</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkStrobe" checked><span data-i18n="setup.autostrobe">Auto-Strobos</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkCam"><span data-i18n="setup.webcam">DJ-Webcam</span></label>
           </div>
           <div class="row-inline" style="margin-bottom:10px">
             <input type="file" id="logoInput" accept="image/png,image/jpeg,image/webp,image/svg+xml" aria-label="DJ Logo hochladen">
-            <button type="button" class="btn-sm" id="clearLogoBtn">Logo entfernen</button>
+            <button type="button" class="btn-sm" id="clearLogoBtn" data-i18n="setup.clear_logo">Logo entfernen</button>
           </div>
           <div class="row-inline" style="padding-top:10px;border-top:1px solid var(--border)">
-            <button type="button" class="btn-sm" id="exportProjectBtn">Show exportieren (.taktlux.json)</button>
+            <button type="button" class="btn-sm" id="exportProjectBtn" data-i18n="setup.export_show">Show exportieren (.taktlux.json)</button>
             <label class="btn-sm" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;background:var(--bg-2);border:1px solid var(--border-strong);border-radius:8px;padding:5px 10px;font-size:12px">
-              <span>Show importieren</span>
+              <span data-i18n="setup.import_show">Show importieren</span>
               <input type="file" id="importProjectInput" accept=".json,.taktlux.json" hidden>
             </label>
           </div>
@@ -250,7 +251,7 @@
       <div class="tab-pane" id="tab-wolfmix">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">1. Wolfmix USB-B (WTOOLS / OS2L — MK1 & MK2)</h2>
+            <h2 class="card-title" data-i18n="wolfmix.os2l_title">1. Wolfmix USB-B (WTOOLS / OS2L — MK1 & MK2)</h2>
           </div>
           <div class="status-line" style="margin-bottom:8px">
             <span class="status-dot" id="os2lDot"></span>
@@ -259,7 +260,7 @@
           <div class="row-inline" style="margin-bottom:8px">
             <input type="text" id="os2lHost" value="127.0.0.1" style="width:120px" aria-label="OS2L Host">
             <input type="number" id="os2lPort" value="5000" style="width:82px" aria-label="OS2L Port">
-            <button type="button" class="btn-primary btn-sm" id="os2lToggleBtn">OS2L verbinden</button>
+            <button type="button" class="btn-primary btn-sm" id="os2lToggleBtn" data-i18n="wolfmix.os2l_connect">OS2L verbinden</button>
           </div>
           <div class="hint-box">
             <strong>Sofort ohne Zusatz-Adapter (MK1 & MK2):</strong>
@@ -273,7 +274,7 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">2. Wolfmix MK2 Auto-Show via MIDI (USB-A)</h2>
+            <h2 class="card-title" data-i18n="wolfmix.midi_title">2. Wolfmix MK2 Auto-Show via MIDI (USB-A)</h2>
             <span style="font-size:11px;color:var(--text-dim)" id="midiTxCount">TX: 0</span>
           </div>
           <div class="status-line" style="margin-bottom:8px">
@@ -287,47 +288,47 @@
             <label style="font-size:12px">Ch
               <input type="number" id="midiChannel" min="1" max="16" value="1" style="width:52px">
             </label>
-            <button type="button" class="btn-primary btn-sm" id="midiEnableBtn">MIDI an</button>
+            <button type="button" class="btn-primary btn-sm" id="midiEnableBtn" data-i18n="wolfmix.midi_on">MIDI an</button>
           </div>
           <div class="toggle-grid" style="margin-bottom:10px">
-            <label class="toggle-item"><input type="checkbox" id="chkMidiClock" checked><span>MIDI Clock (BPM)</span></label>
-            <label class="toggle-item"><input type="checkbox" id="chkMidiPresets" checked><span>Auto-Presets (Drop/Build)</span></label>
-            <label class="toggle-item"><input type="checkbox" id="chkMidiDimmers" checked><span>Gruppen-Dimmer (CC)</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkMidiClock" checked><span data-i18n="wolfmix.midi_clock">MIDI Clock (BPM)</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkMidiPresets" checked><span data-i18n="wolfmix.midi_presets">Auto-Presets (Drop/Build)</span></label>
+            <label class="toggle-item"><input type="checkbox" id="chkMidiDimmers" checked><span data-i18n="wolfmix.midi_dimmers">Gruppen-Dimmer (CC)</span></label>
           </div>
 
-          <h3 class="card-title" style="margin:8px 0 6px">Wolfmix MK2 MIDI-Learn (SHIFT + Preset/Encoder am Wolfmix)</h3>
+          <h3 class="card-title" style="margin:8px 0 6px" data-i18n="wolfmix.midi_learn_title">Wolfmix MK2 MIDI-Learn (SHIFT + Preset/Encoder am Wolfmix)</h3>
           <div class="midi-table" id="midiNotesTable"></div>
-          <h3 class="card-title" style="margin:10px 0 6px">Gruppen-Dimmer CCs</h3>
+          <h3 class="card-title" style="margin:10px 0 6px" data-i18n="wolfmix.midi_cc_title">Gruppen-Dimmer CCs</h3>
           <div class="midi-table" id="midiCcTable"></div>
         </div>
       </div>
 
-      <!-- TAB 3: USB-DMX & Art-Net -->
+      <!-- TAB 3: USB-DMX, Art-Net & sACN -->
       <div class="tab-pane" id="tab-dmx">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Direktes USB-DMX Interface (FTDI / Enttec)</h2>
-            <button type="button" class="btn-sm" id="scanComBtn">COM suchen</button>
+            <h2 class="card-title" data-i18n="dmx.usb_title">Direktes USB-DMX Interface (FTDI / Enttec)</h2>
+            <button type="button" class="btn-sm" id="scanComBtn" data-i18n="dmx.scan_ports">Ports suchen</button>
           </div>
           <div class="status-line" style="margin-bottom:8px">
             <span class="status-dot" id="usbDmxDot"></span>
             <span id="usbDmxStatus">Bereit</span>
           </div>
           <div class="row-inline">
-            <select id="comPortSelect" style="width:110px" aria-label="COM Port">
-              <option value="">COM...</option>
+            <select id="comPortSelect" style="width:130px" aria-label="Serial / COM Port">
+              <option value="">Port...</option>
             </select>
             <select id="dmxProtoSelect" style="flex:1" aria-label="DMX Protokoll">
               <option value="open_dmx">Enttec Open DMX / FTDI RS485</option>
               <option value="enttec_pro">Enttec DMX USB Pro</option>
             </select>
-            <button type="button" class="btn-primary btn-sm" id="usbDmxToggleBtn">Verbinden</button>
+            <button type="button" class="btn-primary btn-sm" id="usbDmxToggleBtn" data-i18n="dmx.connect">Verbinden</button>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Art-Net UDP (DMX über Netzwerk / Node)</h2>
+            <h2 class="card-title" data-i18n="dmx.artnet_title">Art-Net UDP (DMX über Netzwerk / Node)</h2>
             <span style="font-size:11px;color:var(--text-dim)" id="artnetCount">Frames: 0</span>
           </div>
           <div class="row-inline">
@@ -335,21 +336,35 @@
             <label style="font-size:12px">Univ
               <input type="number" id="artnetUniv" min="0" max="15" value="0" style="width:52px">
             </label>
-            <button type="button" class="btn-primary btn-sm" id="artnetToggleBtn">Art-Net an</button>
+            <button type="button" class="btn-primary btn-sm" id="artnetToggleBtn" data-i18n="dmx.artnet_on">Art-Net an</button>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Unified Rig &amp; DMX Patch (1:1 Bühne = DMX)</h2>
+            <h2 class="card-title" data-i18n="dmx.sacn_title">sACN / E1.31 UDP (Multicast oder Unicast)</h2>
+            <span style="font-size:11px;color:var(--text-dim)" id="sacnCount">Frames: 0</span>
+          </div>
+          <div class="row-inline">
+            <input type="text" id="sacnHost" value="" data-i18n-placeholder="dmx.sacn_host_ph" placeholder="Leer = Multicast (239.255.0.x)" style="flex:1" aria-label="sACN Ziel-IP (leer = Multicast)">
+            <label style="font-size:12px">Univ
+              <input type="number" id="sacnUniv" min="1" max="63999" value="1" style="width:60px">
+            </label>
+            <button type="button" class="btn-primary btn-sm" id="sacnToggleBtn" data-i18n="dmx.sacn_on">sACN an</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" data-i18n="dmx.rig_title">Unified Rig &amp; DMX Patch (1:1 Bühne = DMX)</h2>
             <div class="row-inline">
-              <button type="button" class="btn-primary btn-sm" id="openBuilderBtn">Fixture-Builder / OFL</button>
+              <button type="button" class="btn-primary btn-sm" id="openBuilderBtn" data-i18n="dmx.builder_btn">Fixture-Builder / OFL</button>
               <select id="dmxTemplateSelect" class="btn-sm" aria-label="DMX-Vorlage wählen">
                 <option value="mobile_dj">Vorlage: Mobile DJ</option>
                 <option value="club">Vorlage: Club</option>
                 <option value="minimal">Vorlage: Kompakt</option>
               </select>
-              <button type="button" class="btn-sm" id="loadDmxTemplateBtn">Laden</button>
+              <button type="button" class="btn-sm" id="loadDmxTemplateBtn" data-i18n="dmx.load_template">Laden</button>
             </div>
           </div>
 
@@ -362,28 +377,28 @@
             <div class="card-header" style="margin-bottom:4px">
               <h3 class="card-title" id="inspHeaderTitle">Fixture Inspector</h3>
               <div class="row-inline">
-                <button type="button" class="btn-sm" id="inspLocateBtn">Test-Flash (2s)</button>
+                <button type="button" class="btn-sm" id="inspLocateBtn" data-i18n="insp.test_flash">Test-Flash (2s)</button>
                 <button type="button" class="btn-sm" id="inspCloseBtn">×</button>
               </div>
             </div>
             <div class="inspector-grid">
               <label class="inspector-field">
-                <span>Name</span>
+                <span data-i18n="insp.name">Name</span>
                 <input type="text" id="inspName">
               </label>
               <label class="inspector-field">
-                <span>DMX-Profil</span>
+                <span data-i18n="insp.profile">DMX-Profil</span>
                 <select id="inspProfile"></select>
               </label>
               <label class="inspector-field">
-                <span>Startadresse (1–512)</span>
+                <span data-i18n="insp.addr">Startadresse (1–512)</span>
                 <div class="row-inline">
                   <input type="number" id="inspAddr" min="1" max="512" style="width:78px">
-                  <button type="button" class="btn-sm" id="inspAutoAddrBtn" title="Nächste freie Adresse suchen">Frei</button>
+                  <button type="button" class="btn-sm" id="inspAutoAddrBtn" data-i18n="insp.free_btn" title="Nächste freie Adresse suchen">Frei</button>
                 </div>
               </label>
               <label class="inspector-field">
-                <span>Farbrolle</span>
+                <span data-i18n="insp.color_role">Farbrolle</span>
                 <select id="inspColorRole">
                   <option value="auto">Auto (Spiegel-Symmetrie)</option>
                   <option value="A">Farbe 1 (Primär)</option>
@@ -393,7 +408,7 @@
                 </select>
               </label>
               <label class="inspector-field">
-                <span>Pan-Bereich % (Min / Max)</span>
+                <span data-i18n="insp.pan_range">Pan-Bereich % (Min / Max)</span>
                 <div class="row-inline">
                   <input type="number" id="inspPanMin" min="0" max="100" style="width:62px">
                   <span>–</span>
@@ -401,7 +416,7 @@
                 </div>
               </label>
               <label class="inspector-field">
-                <span>Tilt-Bereich % (Min / Max)</span>
+                <span data-i18n="insp.tilt_range">Tilt-Bereich % (Min / Max)</span>
                 <div class="row-inline">
                   <input type="number" id="inspTiltMin" min="0" max="100" style="width:62px">
                   <span>–</span>
@@ -409,14 +424,14 @@
                 </div>
               </label>
               <label class="inspector-field">
-                <span>Dimmer-Limit (%)</span>
+                <span data-i18n="insp.dim_limit">Dimmer-Limit (%)</span>
                 <input type="number" id="inspDimLimit" min="10" max="100" value="100" style="width:78px">
               </label>
               <div class="inspector-field" style="justify-content:center;gap:6px">
-                <label class="toggle-item"><input type="checkbox" id="inspDmxEn"><span>DMX aktiv</span></label>
+                <label class="toggle-item"><input type="checkbox" id="inspDmxEn"><span data-i18n="insp.dmx_active">DMX aktiv</span></label>
                 <div class="row-inline">
-                  <label class="toggle-item"><input type="checkbox" id="inspInvPan"><span>Inv Pan</span></label>
-                  <label class="toggle-item"><input type="checkbox" id="inspInvTilt"><span>Inv Tilt</span></label>
+                  <label class="toggle-item"><input type="checkbox" id="inspInvPan"><span data-i18n="insp.inv_pan">Inv Pan</span></label>
+                  <label class="toggle-item"><input type="checkbox" id="inspInvTilt"><span data-i18n="insp.inv_tilt">Inv Tilt</span></label>
                 </div>
               </div>
             </div>
@@ -425,7 +440,7 @@
           <div class="dmx-list" id="dmxPatchList" style="margin-bottom:10px"></div>
 
           <div class="form-grid" style="margin-bottom:8px">
-            <input type="text" id="newFxName" placeholder="Neues Fixture (z. B. Spot Links)">
+            <input type="text" id="newFxName" data-i18n-placeholder="dmx.new_fx_ph" placeholder="Neues Fixture (z. B. Spot Links)">
             <select id="newFxType" aria-label="Fixture Profil"></select>
           </div>
           <div class="row-inline">
@@ -445,7 +460,7 @@
               <option value="Acc">Akzent</option>
               <option value="W">Weiß</option>
             </select>
-            <button type="button" class="btn-primary btn-sm" id="addDmxFxBtn">+ Fixture auf Bühne &amp; DMX</button>
+            <button type="button" class="btn-primary btn-sm" id="addDmxFxBtn" data-i18n="dmx.add_fx_btn">+ Fixture auf Bühne &amp; DMX</button>
           </div>
         </div>
       </div>
@@ -456,9 +471,9 @@
   <dialog id="setupGuideDialog" aria-labelledby="guide-title" closedby="any">
     <div class="dialog-inner">
       <div class="dialog-head">
-        <h1 id="guide-title">Setup &amp; Hardware-Guide</h1>
+        <h1 id="guide-title" data-i18n="guide.title">Setup &amp; Hardware-Guide</h1>
         <form method="dialog">
-          <button type="submit" value="close" autofocus>Schließen</button>
+          <button type="submit" value="close" data-i18n="bld.close" autofocus>Schließen</button>
         </form>
       </div>
 
@@ -490,22 +505,22 @@
   <dialog id="fixtureBuilderDialog" aria-labelledby="builder-title" closedby="any">
     <div class="dialog-inner">
       <div class="dialog-head">
-        <h1 id="builder-title">Fixture-Builder &amp; OFL / QLC+ Importer</h1>
+        <h1 id="builder-title" data-i18n="bld.title">Fixture-Builder &amp; OFL / QLC+ Importer</h1>
         <form method="dialog">
-          <button type="submit" value="close" autofocus>Schließen</button>
+          <button type="submit" value="close" data-i18n="bld.close" autofocus>Schließen</button>
         </form>
       </div>
 
       <div class="row-inline">
-        <button type="button" class="btn-sm btn-active" id="bldTabCustom">Eigener Kanal-Editor</button>
-        <button type="button" class="btn-sm" id="bldTabImport">Import: OFL (.json) / QLC+ (.qxf)</button>
+        <button type="button" class="btn-sm btn-active" id="bldTabCustom" data-i18n="bld.tab_custom">Eigener Kanal-Editor</button>
+        <button type="button" class="btn-sm" id="bldTabImport" data-i18n="bld.tab_import">Import: OFL (.json) / QLC+ (.qxf)</button>
       </div>
 
       <!-- Pane A: Custom Channel Builder -->
       <div id="bldPaneCustom" style="display:flex;flex-direction:column;gap:10px">
         <div class="form-grid">
-          <input type="text" id="bldManuf" placeholder="Hersteller (z. B. Eurolite, Cameo)">
-          <input type="text" id="bldName" placeholder="Modellname (z. B. TMH-X4 15ch)">
+          <input type="text" id="bldManuf" data-i18n-placeholder="bld.manuf_ph" placeholder="Hersteller (z. B. Eurolite, Cameo)">
+          <input type="text" id="bldName" data-i18n-placeholder="bld.name_ph" placeholder="Modellname (z. B. TMH-X4 15ch)">
         </div>
         <div class="row-inline">
           <select id="bldCategory" aria-label="Kategorie">
@@ -515,14 +530,14 @@
             <option value="strobe">Strobo / Blinder / Nebel</option>
           </select>
           <select id="bldVisualType" aria-label="Bühnen-Darstellung"></select>
-          <button type="button" class="btn-sm" id="bldAddChBtn">+ Kanal hinzufügen</button>
+          <button type="button" class="btn-sm" id="bldAddChBtn" data-i18n="bld.add_ch">+ Kanal hinzufügen</button>
         </div>
 
         <div class="builder-channels" id="bldChannelsList"></div>
 
         <div class="row-inline" style="justify-content:space-between">
-          <button type="button" class="btn-sm" id="bldExportJsonBtn">Als JSON exportieren (für GitHub PR)</button>
-          <button type="button" class="btn-primary btn-sm" id="bldSaveBtn">Profil speichern</button>
+          <button type="button" class="btn-sm" id="bldExportJsonBtn" data-i18n="bld.export_json">Als JSON exportieren (für GitHub PR)</button>
+          <button type="button" class="btn-primary btn-sm" id="bldSaveBtn" data-i18n="bld.save_profile">Profil speichern</button>
         </div>
       </div>
 
@@ -539,13 +554,13 @@
           </div>
           <div class="builder-preview-list" id="oflChannelPreview"></div>
           <div class="row-inline" style="justify-content:flex-end">
-            <button type="button" class="btn-primary btn-sm" id="oflConfirmImportBtn">Modus in Bibliothek importieren</button>
+            <button type="button" class="btn-primary btn-sm" id="oflConfirmImportBtn" data-i18n="bld.import_btn">Modus in Bibliothek importieren</button>
           </div>
         </div>
       </div>
 
       <div id="customProfilesSection" style="border-top:1px solid var(--border);padding-top:10px">
-        <h2 class="card-title" style="margin-bottom:6px">Eigene / importierte Profile</h2>
+        <h2 class="card-title" style="margin-bottom:6px" data-i18n="bld.saved_profiles">Eigene / importierte Profile</h2>
         <div id="customProfilesList" class="row-inline"></div>
       </div>
     </div>

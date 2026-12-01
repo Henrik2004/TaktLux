@@ -18,12 +18,14 @@ Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekord
 - **3D-Bewegungsmuster & Symmetrie:** 8 echte Pan+Tilt-Choreografien (Kreis, Acht, Tilt-Welle, Cross-Fan, Diamant, Fan-Breathe, Beat-Step-Cues, Hall-Sweep) mit sauberer Links/Rechts-Spiegelsymmetrie.
 - **Live 1–3 Farben Mixer & Automatischer Songwechsel:** Wähle 1, 2 oder 3 individuelle Live-Farben oder lass die Automatik beim Track-Wechsel neue Paletten & Looks wählen.
 - **Hardware-Schutz:** LED-Strobe blitzt reinweiß, während klassische **Halogen-Blinder** automatisch mit 6 % Vorheizung (Pre-Heat) und 85 % Lampenschutz ohne Strobo-Geflacker angesteuert werden.
+- **Cross-Platform & Netzwerk-DMX:** USB-DMX auf **Windows** (Zero-Dependency `kernel32.dll`) sowie **macOS & Linux** (`pyserial`), natives **Art-Net UDP** (Port 6454) und **sACN / ANSI E1.31 UDP** (Multicast & Unicast, Port 5568).
+- **DE / EN Oberfläche:** Direkter `DE | EN` Sprachumschalter in der Topbar (gespeichert in `localStorage`).
 
 ---
 
 ## Schnellstart
 
-1. **Voraussetzungen:** [Node.js](https://nodejs.org/) (v18+), optional Python 3 für die Windows USB-DMX-Bridge (`kernel32.dll`, keine `pip`-Pakete nötig).
+1. **Voraussetzungen:** [Node.js](https://nodejs.org/) (v18+), optional Python 3 für die USB-DMX-Bridge (auf Windows ohne `pip`-Pakete; auf macOS/Linux optional `pip install pyserial`).
 2. Doppelklick auf **`start.bat`** oder im Terminal:
    ```bash
    node server.js
@@ -44,8 +46,8 @@ Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekord
 
 ## Lichtsteuerung & Hardware-Ausgänge
 
-### 1. Direktes USB-DMX & Art-Net (1:1 Show-Ausgabe)
-- Unterstützt **Enttec Open DMX / FTDI RS485** USB-DMX-Adapter (COM-Port, ohne externe Treiberpakete), **Enttec DMX USB Pro** sowie **Art-Net UDP** (Port 6454).
+### 1. Direktes USB-DMX, Art-Net & sACN (1:1 Show-Ausgabe)
+- Unterstützt **Enttec Open DMX / FTDI RS485** USB-DMX-Adapter (Windows COM-Port ohne externe Pakete; macOS `/dev/cu.usbserial*` & Linux `/dev/ttyUSB*` via `pyserial`), **Enttec DMX USB Pro**, **Art-Net UDP** (Port 6454) sowie **sACN / ANSI E1.31 UDP** (Multicast `239.255.0.x` oder Unicast, Port 5568).
 - Im Tab **DMX** (bzw. **Setup → Rig-Editor**): Lampe anklicken → im **Fixture-Inspektor** Profil, Startadresse, Pan/Tilt-Limits und Dimmer-Cap einstellen → mit **Test-Flash (2s)** live prüfen.
 - Eigene Lampen über **„+ Custom Fixture / OFL & QLC+ Import“** anlegen oder Community-Profile in [`fixtures/`](./fixtures/) ablegen.
 

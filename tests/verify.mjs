@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import dgram from 'node:dgram';
 import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, spawn } from 'node:child_process';
@@ -93,6 +94,55 @@ await test('Python AST syntax check on dmx-bridge.py', () => {
 // Import ES Modules directly in Node
 const fixLib = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'fixture-library.js')).href);
 const hwBridges = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'hardware-bridges.js')).href);
+const i18n = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'i18n.js')).href);
+
+await test('i18n DE and EN dictionaries have identical keys and interpolate variables', () => {
+  const deKeys = Object.keys(i18n.TRANSLATIONS.de).sort();
+  const enKeys = Object.keys(i18n.TRANSLATIONS.en).sort();
+  assert.deepEqual(enKeys, deKeys, 'DE and EN translation keys must match 1:1');
+  i18n.setLang('en');
+  assert.equal(i18n.t('live.mode_n', { n: 3 }), 'Live: 3 Colors');
+  i18n.setLang('de');
+  assert.equal(i18n.t('live.mode_n', { n: 2 }), 'Live: 2 Farben');
+});
+
+await test('Cross-platform dmx-bridge.py emits ready + ports JSON and quits cleanly', async () => {
+  const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+  const proc = spawn(pyCmd, [path.join(ROOT, 'dmx-bridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const lines = [];
+  let buf = '';
+  const waitForLines = (count, timeoutMs = 4000) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('dmx-bridge.py timeout; got: ' + JSON.stringify(lines))), timeoutMs);
+    const onData = (chunk) => {
+      buf += chunk.toString('utf8');
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const ln = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (ln) lines.push(JSON.parse(ln));
+      }
+      if (lines.length >= count) {
+        clearTimeout(timer);
+        proc.stdout.off('data', onData);
+        resolve();
+      }
+    };
+    proc.stdout.on('data', onData);
+  });
+
+  try {
+    await waitForLines(1);
+    assert.equal(lines[0].evt, 'ready');
+    assert.ok(Array.isArray(lines[0].ports));
+    proc.stdin.write(JSON.stringify({ cmd: 'ports' }) + '\n');
+    await waitForLines(2);
+    assert.equal(lines[1].evt, 'ports');
+    assert.ok(Array.isArray(lines[1].ports));
+    proc.stdin.write(JSON.stringify({ cmd: 'quit' }) + '\n');
+  } finally {
+    setTimeout(() => { try { proc.kill(); } catch (_) {} }, 200);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // 2. OFL JSON & QLC+ .qxf Importer Unit Tests
@@ -569,6 +619,55 @@ try {
     dash.close();
     vis.close();
     os2lServer.close();
+  });
+
+  await test('Native sACN (ANSI E1.31) UDP packet structure (638 bytes, magic, universe, payload)', async () => {
+    const udpRx = dgram.createSocket('udp4');
+    await new Promise(res => udpRx.bind(0, '127.0.0.1', res));
+    const sacnPort = udpRx.address().port;
+
+    const pktPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('No sACN UDP packet received')), 3000);
+      udpRx.once('message', (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+    });
+
+    const dash = await openWebSocket(TEST_PORT, '/');
+    dash.sendJson({ type: 'hello', role: 'dashboard' });
+    await dash.nextMessage();
+
+    dash.sendJson({
+      type: 'hw_config',
+      sacn: { enabled: true, host: '127.0.0.1', port: sacnPort, universe: 7, priority: 120 },
+    });
+    await new Promise(r => setTimeout(r, 80));
+
+    const dmxBuf = Buffer.alloc(512, 0);
+    dmxBuf[0] = 200;
+    dmxBuf[1] = 123;
+    dmxBuf[511] = 42;
+    dash.sendJson({ type: 'dmx_frame', dmx: dmxBuf.toString('base64') });
+
+    const pkt = await pktPromise;
+    assert.equal(pkt.length, 638, `Expected 638-byte E1.31 packet, got ${pkt.length}`);
+    assert.equal(pkt.readUInt16BE(0), 0x0010, 'Preamble must be 0x0010');
+    assert.equal(pkt.subarray(4, 16).toString('ascii'), 'ASC-E1.17\0\0\0', 'ACN Packet ID mismatch');
+    assert.equal(pkt.readUInt32BE(18), 0x00000004, 'Root vector must be VECTOR_ROOT_E131_DATA');
+    assert.equal(pkt.readUInt32BE(40), 0x00000002, 'Framing vector must be VECTOR_E131_DATA_PACKET');
+    assert.ok(pkt.subarray(44, 51).toString('utf8') === 'TaktLux', 'Source name must start with TaktLux');
+    assert.equal(pkt[108], 120, 'Priority byte mismatch');
+    assert.equal(pkt.readUInt16BE(113), 7, 'Universe mismatch');
+    assert.equal(pkt[117], 0x02, 'DMP vector mismatch');
+    assert.equal(pkt.readUInt16BE(123), 513, 'Property value count must be 513');
+    assert.equal(pkt[125], 0x00, 'DMX start code must be 0x00');
+    assert.equal(pkt[126], 200, 'DMX Ch 1 payload mismatch');
+    assert.equal(pkt[127], 123, 'DMX Ch 2 payload mismatch');
+    assert.equal(pkt[637], 42, 'DMX Ch 512 payload mismatch');
+
+    dash.close();
+    udpRx.close();
   });
 } finally {
   if (serverProc) {

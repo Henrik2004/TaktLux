@@ -71,6 +71,7 @@ function defaultConfig() {
   return {
     os2l: { enabled: false, host: '127.0.0.1', port: 5000 },
     artnet: { enabled: false, host: '255.255.255.255', port: 6454, universe: 0 },
+    sacn: { enabled: false, host: '', port: 5568, universe: 1, priority: 100 },
     usbdmx: { enabled: false, port: '', protocol: 'open_dmx' },
     midi: {
       enabled: false,
@@ -141,6 +142,7 @@ try {
       ...loaded,
       os2l: { ...defaultConfig().os2l, ...(loaded.os2l || {}) },
       artnet: { ...defaultConfig().artnet, ...(loaded.artnet || {}) },
+      sacn: { ...defaultConfig().sacn, ...(loaded.sacn || {}) },
       usbdmx: { ...defaultConfig().usbdmx, ...(loaded.usbdmx || {}) },
       midi: {
         ...defaultConfig().midi,
@@ -404,7 +406,73 @@ function sendArtNet(dmxBytes) {
 }
 
 // ---------------------------------------------------------------------------
-// Windows USB-DMX Python Bridge (Zero pip deps, kernel32 Win32 serial)
+// sACN (ANSI E1.31-2016) UDP Transmitter (Port 5568, Multicast or Unicast)
+// ---------------------------------------------------------------------------
+const sacnSocket = dgram.createSocket('udp4');
+sacnSocket.bind(() => {
+  try { sacnSocket.setMulticastTTL(16); } catch (_) {}
+});
+
+const SACN_CID = crypto.randomBytes(16);
+const SACN_SOURCE_NAME = Buffer.alloc(64);
+SACN_SOURCE_NAME.write('TaktLux', 0, 'utf8');
+let sacnSeq = 0;
+let sacnFrames = 0;
+
+function buildSacnPacket(dmxBytes, universe = 1, seq = 0, priority = 100) {
+  const univ = Math.max(1, Math.min(63999, Number(universe) || 1));
+  const prio = Math.max(0, Math.min(200, Number(priority) || 100));
+  const pkt = Buffer.alloc(638);
+
+  // Root Layer (38 bytes)
+  pkt.writeUInt16BE(0x0010, 0);               // Preamble Size
+  pkt.writeUInt16BE(0x0000, 2);               // Post-amble Size
+  pkt.write('ASC-E1.17\0\0\0', 4, 'ascii');   // ACN Packet Identifier (12 bytes)
+  pkt.writeUInt16BE(0x7000 | (638 - 16), 16); // Flags & Length (622)
+  pkt.writeUInt32BE(0x00000004, 18);          // VECTOR_ROOT_E131_DATA
+  SACN_CID.copy(pkt, 22, 0, 16);              // 16-byte Sender CID
+
+  // E1.31 Framing Layer (77 bytes)
+  pkt.writeUInt16BE(0x7000 | (638 - 38), 38); // Flags & Length (600)
+  pkt.writeUInt32BE(0x00000002, 40);          // VECTOR_E131_DATA_PACKET
+  SACN_SOURCE_NAME.copy(pkt, 44, 0, 64);      // Source Name (64 bytes UTF-8)
+  pkt[108] = prio;                            // Priority (0..200)
+  pkt.writeUInt16BE(0x0000, 109);             // Synchronization Address
+  pkt[111] = seq & 0xFF;                      // Sequence Number
+  pkt[112] = 0x00;                            // Options
+  pkt.writeUInt16BE(univ, 113);               // Universe (1..63999)
+
+  // DMP Layer (523 bytes)
+  pkt.writeUInt16BE(0x7000 | (638 - 115), 115); // Flags & Length (523)
+  pkt[117] = 0x02;                              // VECTOR_DMP_SET_PROPERTY
+  pkt[118] = 0xA1;                              // Address & Data Type
+  pkt.writeUInt16BE(0x0000, 119);               // First Property Address
+  pkt.writeUInt16BE(0x0001, 121);               // Address Increment
+  pkt.writeUInt16BE(513, 123);                  // Property Value Count (1 start code + 512 ch)
+  pkt[125] = 0x00;                              // DMX512 Start Code
+  dmxBytes.copy(pkt, 126, 0, Math.min(512, dmxBytes.length));
+
+  return pkt;
+}
+
+function sendSacn(dmxBytes) {
+  if (!appConfig.sacn.enabled) return;
+  const univ = Math.max(1, Math.min(63999, Number(appConfig.sacn.universe) || 1));
+  const rawHost = String(appConfig.sacn.host || '').trim();
+  const host = (!rawHost || rawHost.toLowerCase() === 'multicast')
+    ? `239.255.${(univ >> 8) & 0xFF}.${univ & 0xFF}`
+    : rawHost;
+  const port = Number(appConfig.sacn.port || 5568);
+  const prio = Number(appConfig.sacn.priority ?? 100);
+
+  const pkt = buildSacnPacket(dmxBytes, univ, sacnSeq, prio);
+  sacnSeq = (sacnSeq + 1) & 0xFF;
+  sacnSocket.send(pkt, port, host, () => {});
+  sacnFrames++;
+}
+
+// ---------------------------------------------------------------------------
+// Cross-Platform USB-DMX Python Bridge (Win32 kernel32 / macOS & Linux POSIX)
 // ---------------------------------------------------------------------------
 const usbDmxState = {
   available: false,
@@ -422,7 +490,8 @@ function startDmxBridge() {
     usbDmxState.message = 'dmx-bridge.py nicht gefunden';
     return;
   }
-  const py = spawn('python', [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const pyBin = process.platform === 'win32' ? 'python' : 'python3';
+  const py = spawn(pyBin, [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] });
   usbDmxState.proc = py;
   let lineBuf = '';
 
@@ -512,6 +581,14 @@ function getHardwareStatus() {
       universe: appConfig.artnet.universe,
       framesSent: artnetFrames,
     },
+    sacn: {
+      enabled: appConfig.sacn.enabled,
+      host: appConfig.sacn.host,
+      port: appConfig.sacn.port,
+      universe: appConfig.sacn.universe,
+      priority: appConfig.sacn.priority,
+      framesSent: sacnFrames,
+    },
     usbdmx: {
       available: usbDmxState.available,
       enabled: appConfig.usbdmx.enabled,
@@ -582,6 +659,9 @@ function handleWsMessage(client, raw) {
         if (appConfig.artnet.enabled) {
           sendArtNet(latestDmx);
         }
+        if (appConfig.sacn.enabled) {
+          sendSacn(latestDmx);
+        }
         if (appConfig.usbdmx.enabled && usbDmxState.connected) {
           sendDmxBridgeCmd({ cmd: 'frame', dmx: msg.dmx });
         }
@@ -596,6 +676,9 @@ function handleWsMessage(client, raw) {
       }
       if (msg.artnet) {
         appConfig.artnet = { ...appConfig.artnet, ...msg.artnet };
+      }
+      if (msg.sacn) {
+        appConfig.sacn = { ...appConfig.sacn, ...msg.sacn };
       }
       if (msg.usbdmx) {
         appConfig.usbdmx = { ...appConfig.usbdmx, ...msg.usbdmx };
@@ -771,6 +854,7 @@ const server = http.createServer(async (req, res) => {
       midi: appConfig.midi,
       os2l: appConfig.os2l,
       artnet: appConfig.artnet,
+      sacn: appConfig.sacn,
     };
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
@@ -791,6 +875,7 @@ const server = http.createServer(async (req, res) => {
       if (body.midi) appConfig.midi = { ...appConfig.midi, ...body.midi };
       if (body.os2l) appConfig.os2l = { ...appConfig.os2l, ...body.os2l };
       if (body.artnet) appConfig.artnet = { ...appConfig.artnet, ...body.artnet };
+      if (body.sacn) appConfig.sacn = { ...appConfig.sacn, ...body.sacn };
       saveConfig();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, config: appConfig }));

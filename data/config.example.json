@@ -2,6 +2,7 @@
   "version": 1,
   "os2l": { "enabled": false, "host": "127.0.0.1", "port": 5000 },
   "artnet": { "enabled": false, "host": "255.255.255.255", "port": 6454, "universe": 0 },
+  "sacn": { "enabled": false, "host": "", "port": 5568, "universe": 1, "priority": 100 },
   "usbdmx": { "enabled": false, "port": "", "protocol": "open_dmx" },
   "midi": {
     "enabled": false,

@@ -9,6 +9,7 @@
 import { ShowEngine, FX_TYPES, PALETTES, MOVE_PATTERNS, buildPresetRig } from './show-engine.js';
 import { StageRenderer, BACKDROP_PATTERNS } from './visual-renderer.js';
 import { WolfmixMidiController, DmxUniverseEngine } from './hardware-bridges.js';
+import { getLang, setLang, t, applyI18n } from './i18n.js';
 import {
   CHANNEL_ROLES,
   profileChannelCount,
@@ -46,6 +47,28 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
 }
+
+// ---------------------------------------------------------------------------
+// DE / EN Language Switcher
+// ---------------------------------------------------------------------------
+const langToggleBtn = document.getElementById('langToggleBtn');
+function syncLanguageUI() {
+  const lang = getLang();
+  document.documentElement.lang = lang;
+  langToggleBtn.textContent = lang === 'de' ? 'DE | EN' : 'EN | DE';
+  applyI18n();
+  if (appConfig) {
+    renderColorMixer();
+    renderUnifiedDmxList();
+    if (latestHwStatus) updateHwStatusUI(latestHwStatus);
+  }
+}
+langToggleBtn.addEventListener('click', () => {
+  setLang(getLang() === 'de' ? 'en' : 'de');
+  syncLanguageUI();
+  showToast(getLang() === 'en' ? 'Language switched to English' : 'Sprache auf Deutsch umgestellt');
+});
+syncLanguageUI();
 
 // ---------------------------------------------------------------------------
 // Native Dialog Setup & Light-Dismiss Fallback (modern-web-guidance: dialog)
@@ -204,13 +227,13 @@ function renderColorMixer() {
   document.getElementById('btnColor3').classList.toggle('btn-active', isCustom && cnt === 3);
 
   const modeLbl = document.getElementById('colorModeLabel');
-  if (isAuto) modeLbl.textContent = 'Auto (pro Song)';
-  else if (isCustom) modeLbl.textContent = cnt === 1 ? 'Live: 1 Farbe' : `Live: ${cnt} Farben`;
+  if (isAuto) modeLbl.textContent = t('live.mode_auto');
+  else if (isCustom) modeLbl.textContent = cnt === 1 ? t('live.mode_1') : t('live.mode_n', { n: cnt });
   else modeLbl.textContent = `Preset: ${PALETTES[engine.settings.palette]?.name || ''}`;
 
   const container = document.getElementById('colorSlots');
   container.innerHTML = '';
-  const slotLabels = ['Farbe 1 (Primär)', 'Farbe 2 (Sekundär)', 'Farbe 3 (Akzent)'];
+  const slotLabels = [t('live.slot_1'), t('live.slot_2'), t('live.slot_3')];
 
   for (let s = 0; s < 3; s++) {
     const active = !isAuto && (!isCustom || s < cnt);
@@ -359,20 +382,27 @@ function updateHwStatusUI(st) {
   const os2lBtn = document.getElementById('os2lToggleBtn');
   os2lDot.className = 'status-dot' + (st.os2l.connected ? ' ok' : st.os2l.enabled ? ' warn' : '');
   os2lTxt.textContent = `${st.os2l.statusText}${st.os2l.beatsSent ? ` • Beats TX: ${st.os2l.beatsSent}` : ''}`;
-  os2lBtn.textContent = st.os2l.enabled ? 'OS2L trennen' : 'OS2L verbinden';
+  os2lBtn.textContent = st.os2l.enabled ? t('wolfmix.os2l_disconnect') : t('wolfmix.os2l_connect');
   os2lBtn.classList.toggle('btn-active', st.os2l.enabled);
 
   document.getElementById('artnetCount').textContent = `Frames: ${st.artnet.framesSent}`;
   const artBtn = document.getElementById('artnetToggleBtn');
-  artBtn.textContent = st.artnet.enabled ? 'Art-Net aus' : 'Art-Net an';
+  artBtn.textContent = st.artnet.enabled ? t('dmx.artnet_off') : t('dmx.artnet_on');
   artBtn.classList.toggle('btn-active', st.artnet.enabled);
+
+  if (st.sacn) {
+    document.getElementById('sacnCount').textContent = `Frames: ${st.sacn.framesSent}`;
+    const sacnBtn = document.getElementById('sacnToggleBtn');
+    sacnBtn.textContent = st.sacn.enabled ? t('dmx.sacn_off') : t('dmx.sacn_on');
+    sacnBtn.classList.toggle('btn-active', st.sacn.enabled);
+  }
 
   const uDot = document.getElementById('usbDmxDot');
   const uTxt = document.getElementById('usbDmxStatus');
   const uBtn = document.getElementById('usbDmxToggleBtn');
   uDot.className = 'status-dot' + (st.usbdmx.connected ? ' ok' : st.usbdmx.enabled ? ' warn' : '');
   uTxt.textContent = st.usbdmx.message || 'Bereit';
-  uBtn.textContent = st.usbdmx.connected ? 'Trennen' : 'Verbinden';
+  uBtn.textContent = st.usbdmx.connected ? t('dmx.disconnect') : t('dmx.connect');
   uBtn.classList.toggle('btn-active', st.usbdmx.connected);
 
   const comSel = document.getElementById('comPortSelect');
@@ -529,6 +559,9 @@ async function loadConfig() {
   document.getElementById('os2lPort').value = appConfig.os2l.port || 5000;
   document.getElementById('artnetHost').value = appConfig.artnet.host || '255.255.255.255';
   document.getElementById('artnetUniv').value = appConfig.artnet.universe ?? 0;
+  if (!appConfig.sacn) appConfig.sacn = { enabled: false, host: '', port: 5568, universe: 1, priority: 100 };
+  document.getElementById('sacnHost').value = appConfig.sacn.host || '';
+  document.getElementById('sacnUniv').value = appConfig.sacn.universe ?? 1;
   document.getElementById('dmxProtoSelect').value = appConfig.usbdmx.protocol || 'open_dmx';
 
   midiCtrl = new WolfmixMidiController(appConfig.midi);
@@ -685,7 +718,7 @@ function renderUnifiedDmxList() {
     const meta = document.createElement('div');
     meta.className = 'dmx-meta';
     const flags = [
-      fx.dmxEnabled ? `DMX ${fx.addr}–${endAddr}` : 'Nur Visual',
+      fx.dmxEnabled ? `DMX ${fx.addr}–${endAddr}` : t('dmx.visual_only'),
       prof.name,
       fx.invertPan ? 'InvP' : '',
       fx.invertTilt ? 'InvT' : '',
@@ -1070,7 +1103,7 @@ function updateMidiStatusUI() {
     : midiCtrl.ports.length
       ? `${midiCtrl.ports.length} MIDI-Port(s) bereit (noch deaktiviert)`
       : 'Kein USB-MIDI-Interface angeschlossen';
-  btn.textContent = midiCtrl.config.enabled ? 'MIDI aus' : 'MIDI an';
+  btn.textContent = midiCtrl.config.enabled ? t('wolfmix.midi_off') : t('wolfmix.midi_on');
   btn.classList.toggle('btn-active', midiCtrl.config.enabled);
 }
 
@@ -1206,6 +1239,18 @@ document.getElementById('artnetToggleBtn').addEventListener('click', () => {
     universe: Number(document.getElementById('artnetUniv').value) || 0,
   };
   wsSend({ type: 'hw_config', artnet: appConfig.artnet });
+});
+
+document.getElementById('sacnToggleBtn').addEventListener('click', () => {
+  if (!appConfig.sacn) appConfig.sacn = { enabled: false, host: '', port: 5568, universe: 1, priority: 100 };
+  appConfig.sacn = {
+    enabled: !appConfig.sacn.enabled,
+    host: document.getElementById('sacnHost').value.trim(),
+    port: 5568,
+    universe: Math.max(1, Math.min(63999, Number(document.getElementById('sacnUniv').value) || 1)),
+    priority: appConfig.sacn.priority ?? 100,
+  };
+  wsSend({ type: 'hw_config', sacn: appConfig.sacn });
 });
 
 // ---------------------------------------------------------------------------
@@ -1420,7 +1465,7 @@ const editChip = document.getElementById('editHintChip');
 editBtn.addEventListener('click', () => {
   renderer.editMode = !renderer.editMode;
   editBtn.classList.toggle('btn-active', renderer.editMode);
-  editBtn.textContent = renderer.editMode ? 'Edit beenden' : 'Rig bearbeiten';
+  editBtn.textContent = renderer.editMode ? t('setup.edit_done') : t('setup.edit_rig');
   editChip.hidden = !renderer.editMode;
   addFxTypeSelect.hidden = !renderer.editMode;
 });
@@ -1634,7 +1679,7 @@ function stepAndDispatch() {
   // 2. Unified Channel-Driven 512-ch DMX Compilation & Transmission (~35 Hz)
   if (appConfig) {
     dmxEngine.compute(frame, engine.fixtures, profileMap);
-    if (now - lastDmxSent >= 26 && (appConfig.artnet?.enabled || latestHwStatus?.usbdmx?.connected)) {
+    if (now - lastDmxSent >= 26 && (appConfig.artnet?.enabled || appConfig.sacn?.enabled || latestHwStatus?.usbdmx?.connected)) {
       lastDmxSent = now;
       wsSend({ type: 'dmx_frame', dmx: dmxEngine.toBase64() });
     }
