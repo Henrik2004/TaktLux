@@ -485,6 +485,10 @@ export class StageRenderer {
       let lw = maxW, lh = lw / ar;
       if (lh > maxH) { lh = maxH; lw = lh * ar; }
       ctx.save();
+      if (/\.jpe?g(\?|$)/i.test(this.logoImg.src)) {
+        // Melt dark JPEG logo backgrounds cleanly into the LED wall
+        ctx.globalCompositeOperation = 'screen';
+      }
       ctx.globalAlpha = clamp(0.78 + 0.22 * frame.beatPulse, 0, 1) * master;
       ctx.shadowColor = rgbStr(cA, 0.95);
       ctx.shadowBlur = 28 * scaleRef;
@@ -573,13 +577,15 @@ export class StageRenderer {
       const col = st.col;
 
       if (f.t === 0 || f.t === 9) {
-        // Moving Head Beam (0) or Gobo Spot (9)
+        // Moving Head Beam (0) or Gobo Spot (9) — 3D tilt affects perspective foreshortening,
+        // vertical pitch & cone width so Circle / Figure-8 / Tilt-Wave read clearly in 2D!
         const isSpot = f.t === 9;
-        const len = H * (isSpot ? 0.92 : 1.05);
-        const spread = isSpot ? 0.14 : (0.045 + 0.03 * st.tilt);
+        const tiltNorm = clamp(st.tilt ?? 0.5, 0.05, 0.95);
+        const len = H * (isSpot ? 0.52 + 0.55 * (1 - tiltNorm) : 0.45 + 0.72 * (1 - tiltNorm * 0.78));
+        const spread = (isSpot ? 0.13 : 0.042) + 0.065 * tiltNorm;
         const dx = Math.cos(st.ang), dy = Math.sin(st.ang);
         const px = -dy, py = dx;
-        const w0 = (isSpot ? 12 : 8) * S;
+        const w0 = (isSpot ? 12 : 8) * S * (0.85 + 0.45 * tiltNorm);
         const w1 = w0 + len * spread;
         const ex = x + dx * len, ey = y + dy * len;
 
@@ -596,6 +602,16 @@ export class StageRenderer {
         ctx.lineTo(ex + px * w1, ey + py * w1);
         ctx.lineTo(ex - px * w1, ey - py * w1);
         ctx.closePath();
+        ctx.fill();
+
+        // Projected light pool at the beam tip (shows 3D Circle / Figure-8 / Wave path clearly!)
+        const poolR = w1 * (0.65 + 0.35 * tiltNorm);
+        const pg = ctx.createRadialGradient(ex, ey, 0, ex, ey, poolR);
+        pg.addColorStop(0, rgbStr(col, baseA * (0.35 + 0.45 * tiltNorm)));
+        pg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(ex, ey, poolR, 0, PI * 2);
         ctx.fill();
 
         // Bright core ray

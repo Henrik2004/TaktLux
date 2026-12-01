@@ -214,6 +214,8 @@ export class DmxUniverseEngine {
     const cB = frame.cB || [0, 0.8, 1];
     const cAcc = frame.cAcc || [1, 1, 1];
     const g = frame.groups || { master: 1, heads: 0.5, wash: 0.5, bars: 0.5, strobe: 0, pan: 0.5, tilt: 0.5 };
+    const heads = Array.isArray(frame.headChannels) ? frame.headChannels : [];
+    let mhCursor = 0;
 
     for (let idx = 0; idx < patchList.length; idx++) {
       const fx = patchList[idx];
@@ -313,24 +315,32 @@ export class DmxUniverseEngine {
           break;
 
         case 'moving_head': {
-          const mirror = fx.role === 'B';
-          const pan = isLoc ? 0.5 : (mirror ? (1 - g.pan) : g.pan);
-          const tilt = isLoc ? 0.5 : g.tilt;
+          const hc = heads.length ? heads[mhCursor % heads.length] : null;
+          mhCursor++;
+          const mirror = !hc && fx.role === 'B';
+          const pan = isLoc ? 0.5 : (hc ? hc.pan : (mirror ? (1 - g.pan) : g.pan));
+          const tilt = isLoc ? 0.5 : (hc ? hc.tilt : g.tilt);
+          const hCol = (isLoc || isStrobing) ? col : (hc ? hc.col : col);
+          const hDim = (isLoc || isStrobing) ? d : clampByte((hc ? hc.dim : dim) * 255);
           set(0, pan * 255);
           set(1, tilt * 255);
-          set(2, d);
+          set(2, hDim);
           set(3, isLoc ? 0 : st);
-          set(4, r);
-          set(5, gr);
-          set(6, b);
+          set(4, clampByte(hCol[0] * 255));
+          set(5, clampByte(hCol[1] * 255));
+          set(6, clampByte(hCol[2] * 255));
           set(7, w);
           break;
         }
 
         case 'moving_head_11': {
-          const mirror = fx.role === 'B';
-          const pan = isLoc ? 0.5 : (mirror ? (1 - g.pan) : g.pan);
-          const tilt = isLoc ? 0.5 : g.tilt;
+          const hc = heads.length ? heads[mhCursor % heads.length] : null;
+          mhCursor++;
+          const mirror = !hc && fx.role === 'B';
+          const pan = isLoc ? 0.5 : (hc ? hc.pan : (mirror ? (1 - g.pan) : g.pan));
+          const tilt = isLoc ? 0.5 : (hc ? hc.tilt : g.tilt);
+          const hCol = (isLoc || isStrobing) ? col : (hc ? hc.col : col);
+          const hDim = (isLoc || isStrobing) ? d : clampByte((hc ? hc.dim : dim) * 255);
           const pan16 = Math.round(pan * 65535);
           const tilt16 = Math.round(tilt * 65535);
           set(0, (pan16 >> 8) & 255);
@@ -338,11 +348,11 @@ export class DmxUniverseEngine {
           set(2, (tilt16 >> 8) & 255);
           set(3, tilt16 & 255);
           set(4, 20); // fast smooth motor speed
-          set(5, d);
+          set(5, hDim);
           set(6, isLoc ? 0 : st);
-          set(7, r);
-          set(8, gr);
-          set(9, b);
+          set(7, clampByte(hCol[0] * 255));
+          set(8, clampByte(hCol[1] * 255));
+          set(9, clampByte(hCol[2] * 255));
           set(10, w);
           break;
         }

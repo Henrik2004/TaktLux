@@ -29,6 +29,17 @@ export const FX_TYPES = [
   { id: 'matrix',  code: 13, label: 'Pixel-Matrix (5x5)' },
 ];
 
+export const MOVE_PATTERNS = [
+  'Kreis (Circle)',
+  'Acht (Figure-8)',
+  'Tilt-Welle (Wave)',
+  'Kreuz-Fächer (Cross)',
+  'Raute (Diamond)',
+  'Fächer-Atmen (Fan)',
+  'Beat-Positionen (Cues)',
+  'Hallen-Sweep (Pan)',
+];
+
 export const PALETTES = [
   { name: 'Neon Cyber',  cols: [[1.0, 0.0, 0.55], [0.0, 0.78, 1.0], [0.15, 0.2, 1.0], [0.75, 0.1, 1.0]] },
   { name: 'Lava Fire',   cols: [[1.0, 0.06, 0.02], [1.0, 0.38, 0.0], [1.0, 0.68, 0.1], [1.0, 0.88, 0.65]] },
@@ -275,6 +286,7 @@ export class ShowEngine {
       customColors: ['#ff0066', '#00c8ff', '#ffaa00'],
       customColorCount: 2,
       backdropPattern: -1,
+      movePattern: -1,
       intensity: 1.0,
       haze: 0.65,
       bloom: 0.9,
@@ -294,7 +306,8 @@ export class ShowEngine {
     this.fixtures = buildPresetRig('festival');
     this.act = new Float32Array(128).fill(1);
     this.angS = new Float32Array(128);
-    this.tiltS = new Float32Array(128);
+    this.panS = new Float32Array(128).fill(0.5);
+    this.tiltS = new Float32Array(128).fill(0.5);
     this.colS = Array.from({ length: 128 }, () => [1, 1, 1]);
     this.cAS = [1, 0, 0.55];
     this.cBS = [0, 0.78, 1];
@@ -1077,16 +1090,43 @@ export class ShowEngine {
 
     const n = this.fixtures.length;
     const states = new Array(n);
-    const ka = 1 - Math.exp(-dt * 14);
+    const ka = 1 - Math.exp(-dt * 12);
     const kc = 1 - Math.exp(-dt * 9);
 
-    // Generative movement parameters from look seed
-    const wave = Math.floor(ih(this.look, 10) * 5);
-    const mFreq = [0.125, 0.25, 0.5, 0.375][Math.floor(ih(this.look, 11) * 4)] * (this.Lmv < 0.4 ? 0.5 : 1.0);
-    const mAmp = (0.35 + 0.55 * this.Lmv) * (0.55 + 0.45 * ih(this.look, 12));
-    const spread = (ih(this.look, 13) - 0.5) * 1.4;
-    const fan = (ih(this.look, 14) - 0.5) * 0.9;
+    // Precompute true left-to-right order & guaranteed mirror-pair rank per fixture type
+    // so symmetric fixtures (e.g. 4 Moving Heads or 4 KLS Washes) ALWAYS stay 100% symmetric
+    // even if dragged slightly off-center in the rig editor.
+    const byType = new Map();
+    for (let i = 0; i < n; i++) {
+      const grpKey = (this.fixtures[i].t === 0 || this.fixtures[i].t === 9) ? 'mh' : String(this.fixtures[i].t);
+      if (!byType.has(grpKey)) byType.set(grpKey, []);
+      byType.get(grpKey).push(i);
+    }
+    const orderInGroup = new Int32Array(n);
+    const groupSize = new Int32Array(n);
+    const pairRank = new Int32Array(n);
+    const isRightHalf = new Uint8Array(n);
+    for (const [, indices] of byType.entries()) {
+      indices.sort((a, b) => this.fixtures[a].x - this.fixtures[b].x || a - b);
+      const cnt = indices.length;
+      for (let k = 0; k < cnt; k++) {
+        const idx = indices[k];
+        orderInGroup[idx] = k;
+        groupSize[idx] = cnt;
+        pairRank[idx] = Math.min(k, cnt - 1 - k); // 0 = outer pair, 1 = inner pair, etc.
+        isRightHalf[idx] = (cnt > 1 && k >= cnt / 2) ? 1 : 0;
+      }
+    }
+
+    // Generative 3D Pan + Tilt Movement Choreography (8 distinct patterns)
+    const cfgMove = this.settings.movePattern;
+    const movePat = (typeof cfgMove === 'number' && cfgMove >= 0 && cfgMove < MOVE_PATTERNS.length)
+      ? cfgMove
+      : Math.floor(ih(this.look, 10) * MOVE_PATTERNS.length);
+    const mFreq = [0.125, 0.25, 0.25, 0.375][Math.floor(ih(this.look, 11) * 4)] * (this.Lmv < 0.38 ? 0.55 : 1.0);
+    const mAmp = clamp((0.42 + 0.52 * this.Lmv) * (0.7 + 0.3 * ih(this.look, 12)), 0.3, 0.96);
     const chaseMode = Math.floor(ih(this.look, 15) * 4);
+    const headChannels = [];
 
     // Summary group levels for MIDI CC & DMX Patcher
     let sumHeads = 0, cntHeads = 0;
@@ -1096,54 +1136,127 @@ export class ShowEngine {
 
     for (let i = 0; i < n; i++) {
       const f = this.fixtures[i];
-      const normX = f.x - 0.5;
-      const symIdx = Math.abs(normX) * 2; // 0 = center, 1 = outer edge
-      const mirrorSign = f.x >= 0.5 ? -1 : 1;
+      const ord = orderInGroup[i];
+      const cnt = Math.max(1, groupSize[i]);
+      const pRank = pairRank[i];
+      const maxRank = Math.max(1, Math.floor((cnt - 1) / 2));
+      const symNorm = pRank / maxRank; // 0 = outer pair, 1 = inner pair
+      const mirrorSign = isRightHalf[i] ? -1 : 1;
 
       let ang = f.a * D2R;
-      let tilt = 0.35;
+      let pan = 0.5;
+      let tilt = 0.5;
       let inten = master;
-      let col = (i % 2 === 0) ? this.cAS : this.cBS;
+      let col = (pRank % 2 === 0) ? this.cAS : this.cBS;
 
       if (f.t === 0 || f.t === 9) {
-        // Moving Head Beam / Spot
-        const phase = this.tmv * mFreq * PI * 2 + symIdx * spread * PI;
-        let offset = 0;
-        if (wave === 0) offset = Math.sin(phase) * mAmp;
-        else if (wave === 1) offset = Math.sin(phase) * Math.cos(phase * 0.5) * mAmp;
-        else if (wave === 2) offset = (2 * Math.abs(2 * frac(phase / (2 * PI)) - 1) - 1) * mAmp;
-        else if (wave === 3) offset = Math.sin(this.tmv * mFreq * PI * 2) * mAmp * (i % 2 === 0 ? 1 : -1);
-        else offset = Math.sin(phase * 0.5) * mAmp;
+        // Real 3D Pan (-1..+1) & Tilt (-1..+1) choreography per Moving Head
+        const tCycle = this.tmv * mFreq * PI * 2;
+        const pairPhase = symNorm * 0.85; // symmetric phase lag between outer & inner pair
+        const wavePhase = (ord / Math.max(1, cnt - 1)) * PI * 1.1; // left-to-right wave offset
+        let panOff = 0;  // -1 .. +1 (mirrored via mirrorSign for symmetric looks)
+        let tiltOff = 0; // -1 .. +1
 
-        const targetAng = f.a * D2R + (offset + fan * symIdx) * mirrorSign * 0.72;
-        const targetTilt = clamp(0.30 + 0.55 * (0.5 + 0.5 * Math.cos(phase * 0.75 + i * 0.3)) * (0.4 + 0.6 * this.L), 0.08, 1.0);
+        if (movePat === 0) {
+          // 0: Circle (3D counter-rotating symmetric circles)
+          const p = tCycle + pairPhase;
+          panOff = Math.sin(p) * mAmp * mirrorSign;
+          tiltOff = Math.cos(p) * mAmp * 0.85;
+        } else if (movePat === 1) {
+          // 1: Figure-8 (Lissajous infinity loop)
+          const p = tCycle + pairPhase;
+          panOff = Math.sin(p) * mAmp * mirrorSign;
+          tiltOff = Math.sin(p * 2.0) * mAmp * 0.80;
+        } else if (movePat === 2) {
+          // 2: Tilt-Wave (heads ripple up/down across stage in a Mexican wave)
+          panOff = (symNorm * 0.35 - 0.18 + Math.sin(tCycle * 0.5) * 0.25) * mirrorSign;
+          tiltOff = Math.sin(tCycle * 1.4 - wavePhase) * mAmp;
+        } else if (movePat === 3) {
+          // 3: Cross-Fan (outer heads cross inward while inner heads fan outward)
+          const p = Math.sin(tCycle);
+          const dir = (pRank % 2 === 0) ? 1 : -1;
+          panOff = p * mAmp * 0.92 * dir * mirrorSign;
+          tiltOff = Math.cos(tCycle) * mAmp * 0.65 * dir;
+        } else if (movePat === 4) {
+          // 4: Diamond / Raute (sharp 4-corner geometric path)
+          const p = frac((tCycle + pairPhase) / (2 * PI));
+          const triA = 2 * Math.abs(2 * p - 1) - 1;
+          const triB = 2 * Math.abs(2 * frac(p + 0.25) - 1) - 1;
+          panOff = triA * mAmp * mirrorSign;
+          tiltOff = triB * mAmp * 0.85;
+        } else if (movePat === 5) {
+          // 5: Fan Breathe (opens wide on beat, collapses to center beam cone)
+          const breath = Math.sin(tCycle);
+          const spreadPos = 0.25 + (1 - symNorm) * 0.75;
+          panOff = breath * spreadPos * mAmp * mirrorSign;
+          tiltOff = (0.35 - breath * 0.65) * mAmp;
+        } else if (movePat === 6) {
+          // 6: Beat-Step Position Cues (snaps cleanly to 4 festival positions every 2 beats)
+          const cue = Math.floor(this.tb / 2) % 4;
+          const cues = [
+            [0.65, -0.55],  // Wide high fan
+            [-0.55, 0.35],  // Crossed into crowd
+            [0.18, 0.75],   // Straight down/floor
+            [0.82, 0.15],   // Wide sweep
+          ];
+          const c = cues[(cue + (pRank % 2)) % 4];
+          panOff = c[0] * mAmp * mirrorSign;
+          tiltOff = c[1] * mAmp;
+        } else {
+          // 7: Wide Hall Sweep (broad symmetric pan with slow vertical arc)
+          const p = tCycle + pairPhase * 0.6;
+          panOff = Math.sin(p) * mAmp * 0.95 * mirrorSign;
+          tiltOff = Math.sin(tCycle * 0.5) * mAmp * 0.7;
+        }
+
+        const targetPan = clamp(0.5 + panOff * 0.45, 0.04, 0.96);
+        const targetTilt = clamp(0.5 + tiltOff * 0.44, 0.06, 0.94);
+        const targetAng = f.a * D2R + panOff * 0.76;
 
         if (this.angS[i] === 0) this.angS[i] = targetAng;
-        this.angS[i] += (targetAng - this.angS[i]) * ka;
-        this.tiltS[i] += (targetTilt - this.tiltS[i]) * ka;
+        const motorK = movePat === 6 ? (1 - Math.exp(-dt * 18)) : ka;
+        this.angS[i] += (targetAng - this.angS[i]) * motorK;
+        this.panS[i] += (targetPan - this.panS[i]) * motorK;
+        this.tiltS[i] += (targetTilt - this.tiltS[i]) * motorK;
         ang = this.angS[i];
+        pan = this.panS[i];
         tilt = this.tiltS[i];
 
-        // Rhythmic dimmer pulse
-        let dim = 0.32 + 0.68 * this.L;
+        // Symmetric rhythmic dimmer pulse (never breaks left/right mirror!)
+        let dim = 0.38 + 0.62 * this.L;
         if (chaseMode === 1) dim *= 0.35 + 0.65 * this.beatPulse;
-        else if (chaseMode === 2) dim *= ((Math.floor(this.tb * 2) + i) % 2 === 0) ? 1.0 : 0.25;
-        else if (chaseMode === 3) dim *= 0.5 + 0.5 * Math.sin(this.tb * PI + symIdx * 3);
-        if (this.build > 0.1) dim = 0.25 + 0.75 * this.build;
-        if (dropb < 8) dim = Math.max(dim, 0.9);
+        else if (chaseMode === 2) dim *= ((Math.floor(this.tb * 2) + pRank) % 2 === 0) ? 1.0 : 0.28;
+        else if (chaseMode === 3) dim *= 0.5 + 0.5 * Math.sin(this.tb * PI + symNorm * PI);
+        if (this.build > 0.1) dim = 0.30 + 0.70 * this.build;
+        if (dropb < 8) dim = Math.max(dim, 0.92);
         inten = dim * master;
-        col = (symIdx < 0.45) ? this.cAS : this.cBS;
-        if (f.t === 9 && this.hatPulse > 0.4) col = cAcc;
+
+        // Guaranteed symmetric color assignment: outer pair = A, inner pair = B (3rd color accent on hats/spots)
+        col = (pRank % 2 === 0) ? this.cAS : this.cBS;
+        if (this.settings.palette === -2 && this.settings.customColorCount === 3 && this.hatPulse > 0.45 && pRank === 1) {
+          col = cAcc;
+        } else if (f.t === 9 && this.hatPulse > 0.4) {
+          col = cAcc;
+        }
 
         sumHeads += inten;
         cntHeads++;
-        avgPan = clamp(0.5 + ((ang - f.a * D2R) / 1.4), 0, 1);
+        avgPan = pan;
         avgTilt = tilt;
+        headChannels.push({
+          ord,
+          pairRank: pRank,
+          pan,
+          tilt,
+          dim: clamp(inten, 0, 1),
+          col: [...col],
+        });
       } else if (f.t === 1 || f.t === 8) {
-        // Wash / Front PAR
+        // Wash / Front PAR (guaranteed symmetric pair coloring!)
         const pulse = 0.35 + 0.45 * this.bass + 0.25 * this.beatPulse;
         inten = pulse * (0.4 + 0.6 * this.L) * master;
-        col = (i % 2 === 0) ? this.cBS : cT;
+        col = (pRank % 2 === 0) ? this.cAS : this.cBS;
+        if (this.settings.palette === -2 && this.settings.customColorCount === 3 && pRank === 1) col = cT;
         sumWash += inten;
         cntWash++;
       } else if (f.t === 2) {
@@ -1192,11 +1305,11 @@ export class ShowEngine {
         col = WHITE;
       }
 
-      // Density gating (keep some groups breathing at low energy; halogen sunstrips stay active on blinder)
+      // Density gating (guaranteed symmetric by pairRank — mirror partners ALWAYS turn on/off together!)
       let gate = 1.0;
       const bypassGate = f.t === 5 || f.t === 6 || f.t === 7 || f.t === 10 || f.t === 11 || f.t === 2 || (f.t === 12 && (this.blinder > 0.1 || this.build > 0.3));
       if (!bypassGate) {
-        if (dens < 0.85 && ih(this.look, 300 + f.t * 17 + Math.round(symIdx * 4)) > dens + 0.15) {
+        if (dens < 0.85 && ih(this.look, 300 + f.t * 17 + pRank) > dens + 0.15) {
           gate = 0.0;
         }
       }
@@ -1223,6 +1336,8 @@ export class ShowEngine {
       };
     }
 
+    headChannels.sort((a, b) => a.ord - b.ord);
+
     return {
       time: this.time,
       tb: this.tb,
@@ -1248,11 +1363,14 @@ export class ShowEngine {
       blackout: this.blackout,
       look: this.look,
       song: this.song,
+      movePattern: movePat,
+      movePatternName: MOVE_PATTERNS[movePat] || '',
       phaseLabel: this.phaseLabel,
       cA: [...this.cAS],
       cB: [...this.cBS],
       cAcc: [...cAcc],
       master,
+      headChannels,
       groups: {
         master,
         heads: cntHeads ? clamp(sumHeads / cntHeads, 0, 1) : master * this.L,

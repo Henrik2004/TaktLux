@@ -5,7 +5,7 @@
 
 'use strict';
 
-import { ShowEngine, FX_TYPES, PALETTES } from './show-engine.js';
+import { ShowEngine, FX_TYPES, PALETTES, MOVE_PATTERNS } from './show-engine.js';
 import { StageRenderer, BACKDROP_PATTERNS } from './visual-renderer.js';
 import { WolfmixMidiController, DmxUniverseEngine, DMX_PROFILES } from './hardware-bridges.js';
 
@@ -96,6 +96,14 @@ backdropPatternSelect.innerHTML = '<option value="-1">Automatisch (wechselt mit 
   BACKDROP_PATTERNS.map((name, i) => `<option value="${i}">${i + 1}. ${name}</option>`).join('');
 backdropPatternSelect.addEventListener('change', () => {
   engine.settings.backdropPattern = Number(backdropPatternSelect.value);
+  persistShowConfig();
+});
+
+const movePatternSelect = document.getElementById('movePatternSelect');
+movePatternSelect.innerHTML = '<option value="-1">Automatisch (wechselt mit Look)</option>' +
+  MOVE_PATTERNS.map((name, i) => `<option value="${i}">${i + 1}. ${name}</option>`).join('');
+movePatternSelect.addEventListener('change', () => {
+  engine.settings.movePattern = Number(movePatternSelect.value);
   persistShowConfig();
 });
 
@@ -358,6 +366,7 @@ async function loadConfig() {
   document.getElementById('rigPresetSelect').value = presetVal;
   updateDeleteRigBtn();
   backdropPatternSelect.value = String(engine.settings.backdropPattern ?? -1);
+  movePatternSelect.value = String(engine.settings.movePattern ?? -1);
   syncSlider('slIntensity', 'outIntensity', Math.round((engine.settings.intensity ?? 1) * 100));
   syncSlider('slHaze', 'outHaze', Math.round((engine.settings.haze ?? 0.65) * 100));
   syncSlider('slStrobeAmt', 'outStrobeAmt', Math.round((engine.settings.strobeAmt ?? 0.55) * 100));
@@ -1222,7 +1231,8 @@ function tick(now) {
   const modeStr = engine.audioMode === 'system' ? 'System-Audio'
     : engine.audioMode === 'mic' ? 'Line-In'
     : `Demo ${engine.demoBpm} BPM`;
-  previewStatus.textContent = `${modeStr} • Visual-Clients: ${visCount}`;
+  const moveStr = frame.movePatternName ? ` • ${frame.movePatternName}` : '';
+  previewStatus.textContent = `${modeStr}${moveStr} • Visual-Clients: ${visCount}`;
 
   // 3. Drive Wolfmix MK2 MIDI Controller
   if (midiCtrl) {

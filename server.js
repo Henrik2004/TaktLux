@@ -87,6 +87,7 @@ function defaultConfig() {
       customColors: ['#ff0066', '#00c8ff', '#ffaa00'],
       customColorCount: 2,
       backdropPattern: -1,
+      movePattern: -1,
       intensity: 1.0,
       haze: 0.65,
       bloom: 0.9,
