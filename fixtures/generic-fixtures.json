@@ -1,0 +1,161 @@
+[
+  {
+    "id": "rgb_3ch",
+    "manufacturer": "Generic",
+    "name": "LED PAR / Wash (3ch: R, G, B)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" }
+    ]
+  },
+  {
+    "id": "rgb_par",
+    "manufacturer": "Generic",
+    "name": "LED PAR / Wash (4ch: R, G, B, Dim)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "dimmer" }
+    ]
+  },
+  {
+    "id": "rgbw_par",
+    "manufacturer": "Generic",
+    "name": "LED PAR / Wash (5ch: Dim, R, G, B, W)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "dimmer" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" }
+    ]
+  },
+  {
+    "id": "moving_head",
+    "manufacturer": "Generic",
+    "name": "Moving Head RGBW (8ch: Pan, Tilt, Dim, Strobe, RGBW)",
+    "category": "head",
+    "visualType": 0,
+    "channels": [
+      { "role": "pan" },
+      { "role": "tilt" },
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" }
+    ]
+  },
+  {
+    "id": "moving_head_11",
+    "manufacturer": "Generic",
+    "name": "Moving Head 16-bit RGBW (11ch)",
+    "category": "head",
+    "visualType": 0,
+    "channels": [
+      { "role": "pan" },
+      { "role": "pan_fine" },
+      { "role": "tilt" },
+      { "role": "tilt_fine" },
+      { "role": "speed" },
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" }
+    ]
+  },
+  {
+    "id": "led_bar",
+    "manufacturer": "Generic",
+    "name": "LED Bar (6ch: Dim, Strobe, R, G, B, FX)",
+    "category": "bars",
+    "visualType": 4,
+    "channels": [
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "fixed", "value": 0 }
+    ]
+  },
+  {
+    "id": "strobe",
+    "manufacturer": "Generic",
+    "name": "LED Strobe / Atomic (3ch: Dim, Speed, Mode)",
+    "category": "strobe",
+    "visualType": 2,
+    "channels": [
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "fixed", "value": 0 }
+    ]
+  },
+  {
+    "id": "blinder",
+    "manufacturer": "Generic",
+    "name": "LED Blinder (2ch: Dim, Strobe)",
+    "category": "strobe",
+    "visualType": 5,
+    "channels": [
+      { "role": "dimmer" },
+      { "role": "strobe" }
+    ]
+  },
+  {
+    "id": "halogen_blinder",
+    "manufacturer": "Generic",
+    "name": "Halogen Blinder (1ch: Dimmer + 6% Pre-Heat)",
+    "category": "strobe",
+    "visualType": 5,
+    "channels": [
+      { "role": "halogen_dim" }
+    ]
+  },
+  {
+    "id": "halogen_blinder_2",
+    "manufacturer": "Generic",
+    "name": "Halogen Blinder 2-Lite / Sunstrip (2ch: L/R + Pre-Heat)",
+    "category": "strobe",
+    "visualType": 12,
+    "channels": [
+      { "role": "halogen_dim" },
+      { "role": "halogen_dim_2" }
+    ]
+  },
+  {
+    "id": "laser",
+    "manufacturer": "Generic",
+    "name": "DMX Laser (5ch: Mode, Pattern, X, Y, Color)",
+    "category": "head",
+    "visualType": 3,
+    "channels": [
+      { "role": "laser_mode" },
+      { "role": "laser_pattern" },
+      { "role": "pan" },
+      { "role": "tilt" },
+      { "role": "color_wheel" }
+    ]
+  },
+  {
+    "id": "fog",
+    "manufacturer": "Generic",
+    "name": "Fog / Haze / CO2 (1ch: Output)",
+    "category": "strobe",
+    "visualType": 6,
+    "channels": [
+      { "role": "fog" }
+    ]
+  }
+]

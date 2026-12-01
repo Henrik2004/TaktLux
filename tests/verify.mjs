@@ -1,0 +1,581 @@
+/**
+ * TAKTLUX — Automated Verification Suite (Phase A)
+ * Zero-dependency Node.js test suite covering:
+ *  1. Syntax validation of server.js, all public/js/*.js, and dmx-bridge.py
+ *  2. Open Fixture Library (OFL) JSON & QLC+ (.qxf) XML parser tests
+ *  3. DMX Address Collision Detector & Auto-Free Address Finder
+ *  4. Lossless Legacy Config Migration (customFixtures + dmxPatch -> rigFixtures[])
+ *  5. Generic Channel-Driven DmxUniverseEngine math tests
+ *     (Pan/Tilt invert & limits, 16-bit fine, KLS 4-seg, Halogen 6% pre-heat + 85% cap,
+ *      LED pure-white strobe override, 2s Locate flash)
+ *  6. Live HTTP + WebSocket + OS2L TCP + /api/fixtures + /api/project export/import
+ *     integration test on isolated temp DATA_DIR & ephemeral port
+ */
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { execFileSync, spawn } from 'node:child_process';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..');
+
+let passed = 0;
+let failed = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  [PASS] ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`  [FAIL] ${name}`);
+    console.error(`         ${err.stack || err.message}`);
+  }
+}
+
+// Load built-in JSON profiles from fixtures/*.json
+function loadBuiltinProfiles() {
+  const dir = path.join(ROOT, 'fixtures');
+  const map = {};
+  for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of list) {
+      if (item && item.id && Array.isArray(item.channels)) map[item.id] = item;
+    }
+  }
+  return map;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Syntax & Repo Integrity Checks
+// ---------------------------------------------------------------------------
+console.log('\n1. Syntax & Repository Integrity');
+
+await test('GPL-3.0 LICENSE, .gitignore, CONTRIBUTING.md, config.example.json exist', () => {
+  assert.ok(fs.existsSync(path.join(ROOT, 'LICENSE')));
+  assert.ok(fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').includes('GNU GENERAL PUBLIC LICENSE'));
+  assert.ok(fs.existsSync(path.join(ROOT, '.gitignore')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'CONTRIBUTING.md')));
+  const exampleCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'config.example.json'), 'utf8'));
+  assert.ok(Array.isArray(exampleCfg.rigFixtures));
+});
+
+await test('Built-in fixtures/*.json load cleanly (>= 14 profiles)', () => {
+  const profiles = loadBuiltinProfiles();
+  assert.ok(Object.keys(profiles).length >= 14, `Expected >= 14 profiles, got ${Object.keys(profiles).length}`);
+  assert.ok(profiles.moving_head, 'moving_head missing');
+  assert.ok(profiles.kls_bar_15ch_a, 'kls_bar_15ch_a missing');
+  assert.ok(profiles.halogen_blinder_2, 'halogen_blinder_2 missing');
+});
+
+await test('Node.js syntax check on server.js and all public/js/*.js', () => {
+  execFileSync(process.execPath, ['--check', path.join(ROOT, 'server.js')], { stdio: 'pipe' });
+  const jsDir = path.join(ROOT, 'public', 'js');
+  for (const file of fs.readdirSync(jsDir).filter(f => f.endsWith('.js'))) {
+    execFileSync(process.execPath, ['--check', path.join(jsDir, file)], { stdio: 'pipe' });
+  }
+});
+
+await test('Python AST syntax check on dmx-bridge.py', () => {
+  const bridgePath = path.join(ROOT, 'dmx-bridge.py').replace(/\\/g, '\\\\');
+  const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
+  execFileSync(pyCmd, ['-B', '-c', `import ast; ast.parse(open(r"${bridgePath}", encoding="utf-8").read())`], { stdio: 'pipe' });
+});
+
+// Import ES Modules directly in Node
+const fixLib = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'fixture-library.js')).href);
+const hwBridges = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'hardware-bridges.js')).href);
+
+// ---------------------------------------------------------------------------
+// 2. OFL JSON & QLC+ .qxf Importer Unit Tests
+// ---------------------------------------------------------------------------
+console.log('\n2. OFL JSON & QLC+ .qxf Importers');
+
+await test('parseOflFixture parses multi-mode 16-bit Moving Head JSON', () => {
+  const sampleOfl = {
+    name: 'Hero Wash 715',
+    manufacturer: 'Cameo',
+    categories: ['Moving Head'],
+    availableChannels: {
+      Pan: { fineChannelAliases: ['Pan fine'], capability: { type: 'Pan' } },
+      Tilt: { fineChannelAliases: ['Tilt fine'], capability: { type: 'Tilt' } },
+      Speed: { capability: { type: 'PanTiltSpeed' } },
+      Dimmer: { capability: { type: 'Intensity' } },
+      Strobe: { capabilities: [{ type: 'NoFunction' }, { type: 'ShutterStrobe', shutterEffect: 'Strobe' }] },
+      Red: { capability: { type: 'ColorIntensity', color: 'Red' } },
+      Green: { capability: { type: 'ColorIntensity', color: 'Green' } },
+      Blue: { capability: { type: 'ColorIntensity', color: 'Blue' } },
+      White: { capability: { type: 'ColorIntensity', color: 'White' } },
+      Reset: { defaultValue: 0, capability: { type: 'Maintenance' } },
+    },
+    modes: [
+      { name: '8-Channel', shortName: '8ch', channels: ['Pan', 'Tilt', 'Dimmer', 'Strobe', 'Red', 'Green', 'Blue', 'White'] },
+      { name: '12-Channel 16-bit', shortName: '12ch', channels: ['Pan', 'Pan fine', 'Tilt', 'Tilt fine', 'Speed', 'Dimmer', 'Strobe', 'Red', 'Green', 'Blue', 'White', 'Reset'] },
+    ],
+  };
+
+  const parsed = fixLib.parseOflFixture(sampleOfl);
+  assert.equal(parsed.name, 'Hero Wash 715');
+  assert.equal(parsed.modes.length, 2);
+
+  const m12 = parsed.modes[1].profile;
+  assert.equal(m12.category, 'head');
+  assert.equal(m12.visualType, 0);
+  assert.deepEqual(
+    m12.channels.map(c => c.role),
+    ['pan', 'pan_fine', 'tilt', 'tilt_fine', 'speed', 'dimmer', 'strobe', 'r', 'g', 'b', 'w', 'fixed']
+  );
+});
+
+await test('parseQxfFixture parses QLC+ .qxf XML (multi-mode, 16-bit fine, RGBW)', () => {
+  const sampleQxf = `<?xml version="1.0" encoding="UTF-8"?>
+<FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
+  <Manufacturer>Eurolite</Manufacturer>
+  <Model>LED TMH-X4</Model>
+  <Type>Moving Head</Type>
+  <Channel Name="Pan"><Group Byte="0">Pan</Group></Channel>
+  <Channel Name="Pan fine"><Group Byte="1">Pan</Group></Channel>
+  <Channel Name="Tilt"><Group Byte="0">Tilt</Group></Channel>
+  <Channel Name="Tilt fine"><Group Byte="1">Tilt</Group></Channel>
+  <Channel Name="Dimmer"><Group Byte="0">Intensity</Group></Channel>
+  <Channel Name="Shutter"><Group Byte="0">Shutter</Group></Channel>
+  <Channel Name="Red"><Group Byte="0">Intensity</Group><Colour>Red</Colour></Channel>
+  <Channel Name="Green"><Group Byte="0">Intensity</Group><Colour>Green</Colour></Channel>
+  <Channel Name="Blue"><Group Byte="0">Intensity</Group><Colour>Blue</Colour></Channel>
+  <Channel Name="White"><Group Byte="0">Intensity</Group><Colour>White</Colour></Channel>
+  <Mode Name="10 Channel">
+    <Channel Number="0">Pan</Channel>
+    <Channel Number="1">Pan fine</Channel>
+    <Channel Number="2">Tilt</Channel>
+    <Channel Number="3">Tilt fine</Channel>
+    <Channel Number="4">Dimmer</Channel>
+    <Channel Number="5">Shutter</Channel>
+    <Channel Number="6">Red</Channel>
+    <Channel Number="7">Green</Channel>
+    <Channel Number="8">Blue</Channel>
+    <Channel Number="9">White</Channel>
+  </Mode>
+</FixtureDefinition>`;
+
+  const parsed = fixLib.parseQxfFixture(sampleQxf);
+  assert.equal(parsed.manufacturer, 'Eurolite');
+  assert.equal(parsed.name, 'LED TMH-X4');
+  assert.equal(parsed.modes.length, 1);
+  assert.deepEqual(
+    parsed.modes[0].profile.channels.map(c => c.role),
+    ['pan', 'pan_fine', 'tilt', 'tilt_fine', 'dimmer', 'strobe', 'r', 'g', 'b', 'w']
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 3. Collision Detection, Auto-Free Address & Legacy Migration
+// ---------------------------------------------------------------------------
+console.log('\n3. Collision Checker & Legacy Migration');
+
+await test('detectDmxCollisions detects overlapping addresses and respects universes', () => {
+  const profiles = loadBuiltinProfiles();
+  const rig = [
+    { id: 'a', name: 'MH 1', profileId: 'moving_head', dmxEnabled: true, universe: 0, addr: 1 },  // 1..8
+    { id: 'b', name: 'MH 2', profileId: 'moving_head', dmxEnabled: true, universe: 0, addr: 6 },  // 6..13 -> collides 6..8
+    { id: 'c', name: 'PAR 1', profileId: 'rgb_par', dmxEnabled: true, universe: 1, addr: 1 },     // univ 1 -> no collision
+    { id: 'd', name: 'Visual Only', profileId: 'rgb_par', dmxEnabled: false, universe: 0, addr: 1 }, // disabled -> ignored
+  ];
+  const cols = fixLib.detectDmxCollisions(rig, profiles);
+  assert.equal(cols.length, 1);
+  assert.equal(cols[0].from, 6);
+  assert.equal(cols[0].to, 8);
+
+  const nextFree = fixLib.findNextFreeAddress(rig, profiles, 8, 0);
+  assert.equal(nextFree, 14);
+});
+
+await test('migrateLegacyConfig merges Henrik legacy customFixtures + dmxPatch without losing any channels', () => {
+  const profiles = loadBuiltinProfiles();
+  const legacyCfg = {
+    customFixtures: [
+      { t: 0, x: 0.28, y: 0.78, a: 270 },
+      { t: 0, x: 0.37, y: 0.70, a: 270 },
+      { t: 0, x: 0.63, y: 0.70, a: 270 },
+      { t: 0, x: 0.72, y: 0.78, a: 270 },
+      { t: 12, x: 0.50, y: 0.14, a: 90 },
+      { t: 1, x: 0.38, y: 0.14, a: 90 },
+      { t: 1, x: 0.62, y: 0.14, a: 90 },
+    ],
+    dmxPatch: [
+      { id: 'mh1', name: 'Wash MH 1', type: 'moving_head', addr: 1, group: 'head', role: 'A' },
+      { id: 'mh2', name: 'Wash MH 2', type: 'moving_head', addr: 9, group: 'head', role: 'B' },
+      { id: 'mh3', name: 'Wash MH 3', type: 'moving_head', addr: 17, group: 'head', role: 'B' },
+      { id: 'mh4', name: 'Wash MH 4', type: 'moving_head', addr: 25, group: 'head', role: 'A' },
+      { id: 'kls', name: 'Eurolite KLS', type: 'kls_bar_15ch_a', addr: 33, group: 'bars', role: 'A' },
+      { id: 'hal', name: 'Halogen Blinder', type: 'halogen_blinder_2', addr: 48, group: 'strobe', role: 'W' },
+    ],
+  };
+
+  const migrated = fixLib.migrateLegacyConfig(legacyCfg, profiles);
+  assert.ok(migrated.length >= 8, `Expected >= 8 unified fixtures (7 visual + 1 preserved KLS), got ${migrated.length}`);
+  const enabled = migrated.filter(f => f.dmxEnabled);
+  assert.equal(enabled.length, 6, 'All 6 legacy DMX patch entries must survive migration');
+  assert.equal(enabled.find(f => f.id === 'mh1')?.addr, 1);
+  assert.equal(enabled.find(f => f.id === 'kls')?.addr, 33);
+  assert.equal(enabled.find(f => f.id === 'hal')?.addr, 48);
+  assert.equal(fixLib.detectDmxCollisions(migrated, profiles).length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 4. Generic Channel-Driven DMX512 Compiler Unit Tests
+// ---------------------------------------------------------------------------
+console.log('\n4. Generic DmxUniverseEngine Compiler');
+
+await test('Pan/Tilt invert, range clamping [20..80%], 16-bit fine & dimLimit work accurately', () => {
+  const engine = new hwBridges.DmxUniverseEngine();
+  const profileMap = {
+    test_16bit_mh: {
+      id: 'test_16bit_mh',
+      channels: [
+        { role: 'pan' }, { role: 'pan_fine' },
+        { role: 'tilt' }, { role: 'tilt_fine' },
+        { role: 'dimmer' }, { role: 'r' }, { role: 'g' }, { role: 'b' },
+      ],
+    },
+  };
+  const rig = [{
+    id: 'mh1',
+    profileId: 'test_16bit_mh',
+    dmxEnabled: true,
+    addr: 1,
+    invertPan: true,
+    invertTilt: false,
+    panRange: [20, 80],
+    tiltRange: [10, 90],
+    dimLimit: 50,
+  }];
+  const frame = {
+    master: 1,
+    strobeVal: 0,
+    blinder: 0,
+    cA: [1, 0, 0],
+    states: [{ id: 'mh1', pan: 0.0, tilt: 1.0, inten: 1.0, col: [1, 0.5, 0] }],
+  };
+
+  const u = engine.compute(frame, rig, profileMap);
+  // rawPan=0 -> inverted=1 -> panRange [20..80] => 0.80 * 65535 = 52428 => hi=204, lo=204
+  const pan16 = (u[0] << 8) | u[1];
+  assert.ok(Math.abs(pan16 - Math.round(0.8 * 65535)) <= 2, `Expected pan16 ~52428, got ${pan16}`);
+  // rawTilt=1 -> tiltRange [10..90] => 0.90 * 65535 = 58982
+  const tilt16 = (u[2] << 8) | u[3];
+  assert.ok(Math.abs(tilt16 - Math.round(0.9 * 65535)) <= 2, `Expected tilt16 ~58982, got ${tilt16}`);
+  // dimLimit 50% on inten 1.0 => ~127-128
+  assert.ok(u[4] >= 126 && u[4] <= 129, `Expected dimmer ~128, got ${u[4]}`);
+  // Dedicated dimmer channel => RGB full saturation
+  assert.equal(u[5], 255);
+  assert.ok(u[6] >= 127 && u[6] <= 128);
+  assert.equal(u[7], 0);
+});
+
+await test('LED Strobe forces pure white on LEDs while protecting Halogen Blinders (6% pre-heat + 85% cap)', () => {
+  const engine = new hwBridges.DmxUniverseEngine();
+  const profiles = loadBuiltinProfiles();
+  const rig = [
+    { id: 'par1', profileId: 'rgbw_par', dmxEnabled: true, addr: 1, dimLimit: 100 },
+    { id: 'hal1', profileId: 'halogen_blinder_2', dmxEnabled: true, addr: 10, dimLimit: 100 },
+    { id: 'kls1', profileId: 'kls_bar_15ch_a', dmxEnabled: true, addr: 20, dimLimit: 100 },
+  ];
+
+  // Strobe active, blinder=0, not blackout
+  const strobeFrame = {
+    master: 1,
+    black: 0,
+    strobeVal: 0.9,
+    blinder: 0,
+    build: 0,
+    L: 0.4,
+    beatNo: 1,
+    cA: [1, 0, 0],
+    cB: [0, 0, 1],
+    states: [
+      { id: 'par1', inten: 0.5, col: [1, 0, 0] },
+      { id: 'hal1', inten: 0.5, col: [1, 0.7, 0.3] },
+      { id: 'kls1', inten: 0.8, col: [0, 0, 1] },
+    ],
+  };
+  let u = engine.compute(strobeFrame, rig, profiles);
+  // rgbw_par: [dimmer, r, g, b, w] -> ALL 255 (pure white!)
+  assert.deepEqual(Array.from(u.slice(0, 5)), [255, 255, 255, 255, 255]);
+  // halogen_blinder_2 at addr 10 (idx 9, 10) -> must stay at 6% preheat = 15 (NOT strobing!)
+  assert.equal(u[9], 15, `Halogen ch1 should stay at 6% pre-heat (15) during strobe, got ${u[9]}`);
+  assert.equal(u[10], 15, `Halogen ch2 should stay at 6% pre-heat (15) during strobe, got ${u[10]}`);
+  // KLS 15ch segments during strobe -> pure white (255) on seg RGB (idx 20+2 .. 20+13)
+  assert.equal(u[22], 255);
+  assert.equal(u[23], 255);
+  assert.equal(u[24], 255);
+
+  // Now test Halogen full blinder cap (<= 85% = 217)
+  const blinderFrame = { ...strobeFrame, strobeVal: 0, blinder: 1.0 };
+  u = engine.compute(blinderFrame, rig, profiles);
+  assert.ok(u[9] >= 210 && u[9] <= 217, `Halogen full blinder must cap at 85% (~217), got ${u[9]}`);
+  assert.ok(u[10] >= 210 && u[10] <= 217);
+
+  // Locate flash test on par1
+  engine.locateFixture('par1', 2000);
+  const darkFrame = { ...strobeFrame, strobeVal: 0, blinder: 0, master: 0, states: [{ id: 'par1', inten: 0, col: [0, 0, 0] }] };
+  u = engine.compute(darkFrame, rig, profiles);
+  assert.deepEqual(Array.from(u.slice(0, 5)), [255, 255, 255, 255, 255], 'Locate must flash white at 100%');
+});
+
+// ---------------------------------------------------------------------------
+// 5. Live Server Integration Test (HTTP, /api/fixtures, Export/Import, WS, OS2L)
+// ---------------------------------------------------------------------------
+console.log('\n5. Live Server Integration Tests');
+
+const TEST_PORT = 18765;
+const TEMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'taktlux-test-'));
+
+function openWebSocket(port, pathStr) {
+  return new Promise((resolve, reject) => {
+    const key = crypto.randomBytes(16).toString('base64');
+    const sock = net.createConnection({ host: '127.0.0.1', port }, () => {
+      sock.write(
+        `GET ${pathStr} HTTP/1.1\r\n` +
+        `Host: 127.0.0.1:${port}\r\n` +
+        `Upgrade: websocket\r\n` +
+        `Connection: Upgrade\r\n` +
+        `Sec-WebSocket-Key: ${key}\r\n` +
+        `Sec-WebSocket-Version: 13\r\n\r\n`
+      );
+    });
+    let upgraded = false;
+    let buf = Buffer.alloc(0);
+    const messages = [];
+    const waiters = [];
+
+    const parseFrames = () => {
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        let len = buf[1] & 0x7f;
+        let off = 2;
+        if (len === 126) {
+          if (buf.length < 4) return;
+          len = buf.readUInt16BE(2);
+          off = 4;
+        } else if (len === 127) {
+          if (buf.length < 10) return;
+          len = Number(buf.readBigUInt64BE(2));
+          off = 10;
+        }
+        if (buf.length < off + len) return;
+        const payload = buf.subarray(off, off + len);
+        buf = buf.subarray(off + len);
+        if (opcode === 1) {
+          const text = payload.toString('utf8');
+          if (waiters.length) waiters.shift()(text);
+          else messages.push(text);
+        }
+      }
+    };
+
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (!upgraded) {
+        const idx = buf.indexOf('\r\n\r\n');
+        if (idx === -1) return;
+        const header = buf.subarray(0, idx).toString('utf8');
+        if (!header.includes('101 Switching Protocols')) {
+          reject(new Error('WS upgrade failed: ' + header));
+          return;
+        }
+        upgraded = true;
+        buf = buf.subarray(idx + 4);
+        resolve({
+          sendJson(obj) {
+            const payload = Buffer.from(JSON.stringify(obj), 'utf8');
+            const mask = crypto.randomBytes(4);
+            let head;
+            if (payload.length < 126) {
+              head = Buffer.from([0x81, 0x80 | payload.length]);
+            } else {
+              head = Buffer.alloc(4);
+              head[0] = 0x81;
+              head[1] = 0x80 | 126;
+              head.writeUInt16BE(payload.length, 2);
+            }
+            const masked = Buffer.alloc(payload.length);
+            for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i % 4];
+            sock.write(Buffer.concat([head, mask, masked]));
+          },
+          nextMessage(timeoutMs = 3000) {
+            if (messages.length) return Promise.resolve(messages.shift());
+            return new Promise((res, rej) => {
+              const t = setTimeout(() => rej(new Error('WS message timeout')), timeoutMs);
+              waiters.push((m) => { clearTimeout(t); res(m); });
+            });
+          },
+          close() { sock.destroy(); },
+        });
+        parseFrames();
+      } else {
+        parseFrames();
+      }
+    });
+    sock.on('error', reject);
+  });
+}
+
+let serverProc = null;
+try {
+  serverProc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: String(TEST_PORT), TAKTLUX_DATA_DIR: TEMP_DATA },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  // Wait for server to listen
+  await new Promise((resolve, reject) => {
+    let stderr = '';
+    const timer = setTimeout(() => reject(new Error('Server startup timeout: ' + stderr)), 6000);
+    serverProc.stdout.on('data', (d) => {
+      if (d.toString().includes(String(TEST_PORT))) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    serverProc.stderr.on('data', (d) => { stderr += d.toString(); });
+    serverProc.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Server exited early (${code}): ${stderr}`));
+    });
+  });
+
+  const base = `http://127.0.0.1:${TEST_PORT}`;
+
+  await test('HTTP routes /, /visual, /backdrop, /wall, /js/ticker-worker.js return 200', async () => {
+    for (const p of ['/', '/visual', '/backdrop', '/wall', '/js/ticker-worker.js', '/js/fixture-library.js']) {
+      const r = await fetch(base + p);
+      assert.equal(r.status, 200, `Expected 200 for ${p}, got ${r.status}`);
+    }
+  });
+
+  await test('GET / POST / DELETE /api/fixtures round-trip works', async () => {
+    const r1 = await fetch(base + '/api/fixtures');
+    assert.equal(r1.status, 200);
+    const data1 = await r1.json();
+    assert.ok(Object.keys(data1.builtin).length >= 14);
+
+    const customProf = {
+      id: 'test-par-6ch',
+      manufacturer: 'TestLight',
+      name: 'Test PAR 6ch',
+      category: 'wash',
+      visualType: 1,
+      channels: [
+        { role: 'dimmer' }, { role: 'r' }, { role: 'g' }, { role: 'b' }, { role: 'w' }, { role: 'strobe' },
+      ],
+    };
+    const rPost = await fetch(base + '/api/fixtures', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: customProf }),
+    });
+    assert.equal(rPost.status, 200);
+    const posted = await rPost.json();
+    assert.equal(posted.ok, true);
+    assert.equal(posted.profile.id, 'test-par-6ch');
+
+    const r2 = await fetch(base + '/api/fixtures');
+    const data2 = await r2.json();
+    assert.ok(data2.custom['test-par-6ch']);
+    assert.ok(data2.all['test-par-6ch']);
+
+    const rDel = await fetch(base + '/api/fixtures/test-par-6ch', { method: 'DELETE' });
+    assert.equal(rDel.status, 200);
+    const r3 = await fetch(base + '/api/fixtures');
+    const data3 = await r3.json();
+    assert.equal(data3.custom['test-par-6ch'], undefined);
+  });
+
+  await test('GET /api/project/export & POST /api/project/import round-trip works', async () => {
+    const importPayload = {
+      format: 'taktlux-project',
+      version: 1,
+      show: { preset: 'club', customColorCount: 3, customColors: ['#ff0000', '#00ff00', '#0000ff'] },
+      rigFixtures: [
+        { id: 'imp_1', name: 'Imported MH', t: 0, x: 0.3, y: 0.7, a: 270, profileId: 'moving_head', dmxEnabled: true, addr: 1 },
+      ],
+    };
+    const rImp = await fetch(base + '/api/project/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(importPayload),
+    });
+    assert.equal(rImp.status, 200);
+
+    const rExp = await fetch(base + '/api/project/export');
+    assert.equal(rExp.status, 200);
+    const exp = await rExp.json();
+    assert.equal(exp.format, 'taktlux-project');
+    assert.equal(exp.show.preset, 'club');
+    assert.equal(exp.rigFixtures.length, 1);
+    assert.equal(exp.rigFixtures[0].id, 'imp_1');
+  });
+
+  await test('WebSocket dashboard -> visual frame relay + mock OS2L TCP beat work', async () => {
+    // Mock OS2L server
+    let os2lReceivedBeat = false;
+    const os2lServer = net.createServer((sock) => {
+      sock.on('data', (buf) => {
+        if (buf.toString('utf8').includes('"evt":"beat"')) os2lReceivedBeat = true;
+      });
+    });
+    await new Promise(res => os2lServer.listen(0, '127.0.0.1', res));
+    const os2lPort = os2lServer.address().port;
+
+    const dash = await openWebSocket(TEST_PORT, '/');
+    const vis = await openWebSocket(TEST_PORT, '/');
+
+    dash.sendJson({ type: 'hello', role: 'dashboard' });
+    vis.sendJson({ type: 'hello', role: 'visual' });
+
+    // Drain initial status messages
+    await dash.nextMessage();
+    await vis.nextMessage();
+
+    // Configure OS2L -> mock server & send beat
+    dash.sendJson({ type: 'hw_config', os2l: { enabled: true, host: '127.0.0.1', port: os2lPort } });
+    await new Promise(r => setTimeout(r, 150));
+    dash.sendJson({ type: 'os2l_beat', bpm: 128, change: false });
+
+    // Send frame from dashboard -> expect visual client to receive it
+    dash.sendJson({ type: 'frame', frame: { bpm: 128, phase: 'DROP', L: 0.9 } });
+    let gotFrame = false;
+    for (let i = 0; i < 6; i++) {
+      const msg = JSON.parse(await vis.nextMessage(2000));
+      if (msg.type === 'frame' && msg.frame?.phase === 'DROP') {
+        gotFrame = true;
+        break;
+      }
+    }
+    assert.ok(gotFrame, 'Visual client did not receive relayed frame');
+
+    await new Promise(r => setTimeout(r, 150));
+    assert.ok(os2lReceivedBeat, 'Mock OS2L server did not receive beat JSON');
+
+    dash.close();
+    vis.close();
+    os2lServer.close();
+  });
+} finally {
+  if (serverProc) {
+    try { serverProc.kill(); } catch (_) {}
+  }
+  try { fs.rmSync(TEMP_DATA, { recursive: true, force: true }); } catch (_) {}
+}
+
+console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);
+process.exit(failed > 0 ? 1 : 0);

@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "os2l": { "enabled": false, "host": "127.0.0.1", "port": 5000 },
+  "artnet": { "enabled": false, "host": "255.255.255.255", "port": 6454, "universe": 0 },
+  "usbdmx": { "enabled": false, "port": "", "protocol": "open_dmx" },
+  "midi": {
+    "enabled": false,
+    "portName": "",
+    "channel": 1,
+    "sendClock": true,
+    "sendPresets": true,
+    "sendDimmers": true,
+    "notes": {
+      "chill": 36, "groove": 37, "energy": 38, "buildup": 39,
+      "drop": 40, "strobe": 41, "blinder": 42, "blackout": 43
+    },
+    "cc": { "master": 1, "heads": 2, "wash": 3, "bars": 4, "strobe": 5 }
+  },
+  "show": {
+    "preset": "mobile_dj",
+    "palette": -1,
+    "customColors": ["#ff0066", "#00c8ff", "#ffaa00"],
+    "customColorCount": 2,
+    "backdropPattern": -1,
+    "movePattern": -1,
+    "intensity": 1.0,
+    "haze": 0.45,
+    "bloom": 0.9,
+    "reflect": 0.6,
+    "strobeEn": true,
+    "strobeAmt": 0.55,
+    "sensitivity": 0.55,
+    "truss": true,
+    "ledwall": true,
+    "crowd": true,
+    "booth": true,
+    "beamsOver": 0.55
+  },
+  "rigFixtures": [],
+  "savedRigs": {},
+  "customProfiles": {},
+  "logoUrl": ""
+}

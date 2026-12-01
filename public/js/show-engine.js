@@ -147,23 +147,62 @@ export function genPalette(seed, hueOverride = null) {
 
 export function buildPresetRig(name) {
   const fx = [];
-  const add = (t, x, y, a) => fx.push({ t, x, y, a });
+  let nextAddr = 1;
+  const profMeta = {
+    0:  { profileId: 'moving_head',       ch: 8,  group: 'head',   label: 'Moving Head' },
+    1:  { profileId: 'rgb_par',           ch: 4,  group: 'wash',   label: 'Wash / PAR' },
+    2:  { profileId: 'strobe',            ch: 3,  group: 'strobe', label: 'Strobe' },
+    3:  { profileId: 'laser',             ch: 5,  group: 'head',   label: 'Laser' },
+    4:  { profileId: 'led_bar',           ch: 6,  group: 'bars',   label: 'LED Bar' },
+    5:  { profileId: 'halogen_blinder',   ch: 1,  group: 'strobe', label: 'Blinder' },
+    6:  { profileId: 'fog',               ch: 1,  group: 'strobe', label: 'CO2 / Fog' },
+    7:  { profileId: 'fog',               ch: 1,  group: 'strobe', label: 'Flame' },
+    8:  { profileId: 'rgb_par',           ch: 4,  group: 'wash',   label: 'Front PAR' },
+    9:  { profileId: 'moving_head',       ch: 8,  group: 'head',   label: 'Spot MH' },
+    10: { profileId: 'fog',               ch: 1,  group: 'strobe', label: 'Spark' },
+    11: { profileId: 'rgb_par',           ch: 4,  group: 'bars',   label: 'Center FX' },
+    12: { profileId: 'halogen_blinder_2', ch: 2,  group: 'strobe', label: 'Halogen Strip' },
+    13: { profileId: 'led_bar',           ch: 6,  group: 'bars',   label: 'Pixel Matrix' },
+  };
+  const add = (t, x, y, a, extra = {}) => {
+    const m = profMeta[t] || profMeta[1];
+    const dmxEnabled = extra.dmxEnabled !== undefined ? extra.dmxEnabled : (name === 'mobile_dj' || name === 'mein_rig' || name === 'minimal');
+    const addr = extra.addr || nextAddr;
+    if (dmxEnabled && !extra.addr) nextAddr = Math.min(500, nextAddr + (extra.ch || m.ch));
+    fx.push({
+      id: extra.id || `fx_${fx.length + 1}`,
+      name: extra.name || `${m.label} ${fx.length + 1}`,
+      t,
+      x,
+      y,
+      a,
+      profileId: extra.profileId || m.profileId,
+      dmxEnabled,
+      universe: 0,
+      addr,
+      group: extra.group || m.group,
+      colorRole: extra.colorRole || 'auto',
+      invertPan: Boolean(extra.invertPan),
+      invertTilt: Boolean(extra.invertTilt),
+      panRange: extra.panRange || [0, 100],
+      tiltRange: extra.tiltRange || [0, 100],
+      dimLimit: extra.dimLimit ?? 100,
+    });
+  };
 
   if (name === 'mobile_dj' || name === 'mein_rig') {
     // Mobile DJ Setup: 4x Wash Moving Heads + KLS 4er-Bar + Center Effekt + Halogen-Blinder
-    add(0, 0.28, 0.66, 285);
-    add(0, 0.39, 0.66, 275);
-    add(0, 0.61, 0.66, 265);
-    add(0, 0.72, 0.66, 255);
-    add(1, 0.38, 0.14, 90);
-    add(1, 0.46, 0.14, 90);
-    add(1, 0.54, 0.14, 90);
-    add(1, 0.62, 0.14, 90);
-    add(11, 0.50, 0.08, 90);
-    add(5, 0.22, 0.14, 90);
-    add(5, 0.78, 0.14, 90);
-    add(12, 0.22, 0.66, 270);
-    add(12, 0.78, 0.66, 270);
+    add(0, 0.28, 0.66, 285, { id: 'mh1', name: 'Wash MH 1 (Links Außen)',  addr: 17, dmxEnabled: true });
+    add(0, 0.39, 0.66, 275, { id: 'mh2', name: 'Wash MH 2 (Links Innen)',  addr: 25, dmxEnabled: true });
+    add(0, 0.61, 0.66, 265, { id: 'mh3', name: 'Wash MH 3 (Rechts Innen)', addr: 33, dmxEnabled: true });
+    add(0, 0.72, 0.66, 255, { id: 'mh4', name: 'Wash MH 4 (Rechts Außen)', addr: 41, dmxEnabled: true });
+    add(1, 0.38, 0.14, 90,  { id: 'kls1', name: 'KLS 4er-Bar (DMX 1–15)',  profileId: 'kls_bar_15ch_a', addr: 1, dmxEnabled: true });
+    add(1, 0.46, 0.14, 90,  { id: 'kls2', name: 'KLS Spot 2 (Visual)',     dmxEnabled: false });
+    add(1, 0.54, 0.14, 90,  { id: 'kls3', name: 'KLS Spot 3 (Visual)',     dmxEnabled: false });
+    add(1, 0.62, 0.14, 90,  { id: 'kls4', name: 'KLS Spot 4 (Visual)',     dmxEnabled: false });
+    add(11, 0.50, 0.08, 90, { id: 'flw1', name: 'Center Effekt / Flower',  profileId: 'rgb_par', addr: 49, dmxEnabled: true });
+    add(12, 0.22, 0.66, 270,{ id: 'bld1', name: 'Halogen-Blinder L/R',     profileId: 'halogen_blinder_2', addr: 53, dmxEnabled: true });
+    add(12, 0.78, 0.66, 270,{ id: 'bld2', name: 'Halogen-Blinder R (Vis)', dmxEnabled: false });
   } else if (name === 'festival') {
     for (let i = 0; i < 10; i++) add(0, 0.10 + 0.80 * i / 9, 0.135, 90);
     add(3, 0.50, 0.135, 90);
@@ -1316,6 +1355,17 @@ export class ShowEngine {
       this.act[i] += (gate - this.act[i]) * (f.t === 2 ? 0.4 : 0.08);
       inten *= this.act[i];
 
+      // Apply optional per-fixture explicit colorRole override ('A' | 'B' | 'Acc' | 'W')
+      if (f.colorRole === 'A') col = this.cAS;
+      else if (f.colorRole === 'B') col = this.cBS;
+      else if (f.colorRole === 'Acc') col = cAcc;
+      else if (f.colorRole === 'W') col = WHITE;
+
+      // Apply per-fixture dimmer limit
+      if (Number.isFinite(f.dimLimit) && f.dimLimit < 100) {
+        inten *= clamp(f.dimLimit / 100, 0.1, 1.0);
+      }
+
       // LED Moving Heads & KLS Washes snap to crisp white strobe during active strobe bursts / Hold Strobe
       const ledStrobeActive = (this.holdStrobe || this.strobeBurst > 0) && (f.t === 0 || f.t === 1 || f.t === 8 || f.t === 9);
       if (ledStrobeActive) {
@@ -1329,7 +1379,9 @@ export class ShowEngine {
       }
 
       states[i] = {
+        id: f.id,
         ang,
+        pan,
         tilt,
         inten: clamp(inten, 0, 1.35),
         col: [this.colS[i][0], this.colS[i][1], this.colS[i][2]],

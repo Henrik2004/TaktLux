@@ -232,9 +232,16 @@
             <label class="toggle-item"><input type="checkbox" id="chkStrobe" checked><span>Auto-Strobos</span></label>
             <label class="toggle-item"><input type="checkbox" id="chkCam"><span>DJ-Webcam</span></label>
           </div>
-          <div class="row-inline">
+          <div class="row-inline" style="margin-bottom:10px">
             <input type="file" id="logoInput" accept="image/png,image/jpeg,image/webp,image/svg+xml" aria-label="DJ Logo hochladen">
             <button type="button" class="btn-sm" id="clearLogoBtn">Logo entfernen</button>
+          </div>
+          <div class="row-inline" style="padding-top:10px;border-top:1px solid var(--border)">
+            <button type="button" class="btn-sm" id="exportProjectBtn">Show exportieren (.taktlux.json)</button>
+            <label class="btn-sm" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;background:var(--bg-2);border:1px solid var(--border-strong);border-radius:8px;padding:5px 10px;font-size:12px">
+              <span>Show importieren</span>
+              <input type="file" id="importProjectInput" accept=".json,.taktlux.json" hidden>
+            </label>
           </div>
         </div>
       </div>
@@ -334,20 +341,91 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">DMX Fixture Patch (1:1 Show-Ausgabe)</h2>
+            <h2 class="card-title">Unified Rig &amp; DMX Patch (1:1 Bühne = DMX)</h2>
             <div class="row-inline">
+              <button type="button" class="btn-primary btn-sm" id="openBuilderBtn">Fixture-Builder / OFL</button>
               <select id="dmxTemplateSelect" class="btn-sm" aria-label="DMX-Vorlage wählen">
-                <option value="mobile_dj">Vorlage: Mobile DJ (KLS + 4× MH + Blinder)</option>
-                <option value="club">Vorlage: Club (4× MH + 4× PAR + Strobe + Bars)</option>
-                <option value="minimal">Vorlage: Kompakt (2× MH + 2× PAR)</option>
+                <option value="mobile_dj">Vorlage: Mobile DJ</option>
+                <option value="club">Vorlage: Club</option>
+                <option value="minimal">Vorlage: Kompakt</option>
               </select>
               <button type="button" class="btn-sm" id="loadDmxTemplateBtn">Laden</button>
             </div>
           </div>
-          <div class="dmx-mini-bars" id="dmxMiniBars" title="Live DMX Kanäle 1–32" style="margin-bottom:8px"></div>
-          <div class="dmx-list" id="dmxPatchList" style="margin-bottom:8px"></div>
-          <div class="form-grid" style="margin-bottom:6px">
-            <input type="text" id="newFxName" placeholder="Name (z. B. Spot Links)">
+
+          <div class="collision-banner" id="dmxCollisionBanner" hidden></div>
+
+          <div class="dmx-mini-bars" id="dmxMiniBars" title="Live DMX Kanäle 1–32" style="margin-bottom:10px"></div>
+
+          <!-- Selected Fixture Inspector (1:1 Visual + DMX + Pan/Tilt Limits) -->
+          <div class="inspector-box" id="fixtureInspector" hidden>
+            <div class="card-header" style="margin-bottom:4px">
+              <h3 class="card-title" id="inspHeaderTitle">Fixture Inspector</h3>
+              <div class="row-inline">
+                <button type="button" class="btn-sm" id="inspLocateBtn">Test-Flash (2s)</button>
+                <button type="button" class="btn-sm" id="inspCloseBtn">×</button>
+              </div>
+            </div>
+            <div class="inspector-grid">
+              <label class="inspector-field">
+                <span>Name</span>
+                <input type="text" id="inspName">
+              </label>
+              <label class="inspector-field">
+                <span>DMX-Profil</span>
+                <select id="inspProfile"></select>
+              </label>
+              <label class="inspector-field">
+                <span>Startadresse (1–512)</span>
+                <div class="row-inline">
+                  <input type="number" id="inspAddr" min="1" max="512" style="width:78px">
+                  <button type="button" class="btn-sm" id="inspAutoAddrBtn" title="Nächste freie Adresse suchen">Frei</button>
+                </div>
+              </label>
+              <label class="inspector-field">
+                <span>Farbrolle</span>
+                <select id="inspColorRole">
+                  <option value="auto">Auto (Spiegel-Symmetrie)</option>
+                  <option value="A">Farbe 1 (Primär)</option>
+                  <option value="B">Farbe 2 (Sekundär)</option>
+                  <option value="Acc">Farbe 3 / Akzent</option>
+                  <option value="W">Weiß</option>
+                </select>
+              </label>
+              <label class="inspector-field">
+                <span>Pan-Bereich % (Min / Max)</span>
+                <div class="row-inline">
+                  <input type="number" id="inspPanMin" min="0" max="100" style="width:62px">
+                  <span>–</span>
+                  <input type="number" id="inspPanMax" min="0" max="100" style="width:62px">
+                </div>
+              </label>
+              <label class="inspector-field">
+                <span>Tilt-Bereich % (Min / Max)</span>
+                <div class="row-inline">
+                  <input type="number" id="inspTiltMin" min="0" max="100" style="width:62px">
+                  <span>–</span>
+                  <input type="number" id="inspTiltMax" min="0" max="100" style="width:62px">
+                </div>
+              </label>
+              <label class="inspector-field">
+                <span>Dimmer-Limit (%)</span>
+                <input type="number" id="inspDimLimit" min="10" max="100" value="100" style="width:78px">
+              </label>
+              <div class="inspector-field" style="justify-content:center;gap:6px">
+                <label class="toggle-item"><input type="checkbox" id="inspDmxEn"><span>DMX aktiv</span></label>
+                <div class="row-inline">
+                  <label class="toggle-item"><input type="checkbox" id="inspInvPan"><span>Inv Pan</span></label>
+                  <label class="toggle-item"><input type="checkbox" id="inspInvTilt"><span>Inv Tilt</span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dmx-list" id="dmxPatchList" style="margin-bottom:10px"></div>
+
+          <div class="form-grid" style="margin-bottom:8px">
+            <input type="text" id="newFxName" placeholder="Neues Fixture (z. B. Spot Links)">
             <select id="newFxType" aria-label="Fixture Profil"></select>
           </div>
           <div class="row-inline">
@@ -361,12 +439,13 @@
               <option value="strobe">Strobo / Blinder</option>
             </select>
             <select id="newFxRole" aria-label="Farbrolle">
-              <option value="A">Farbe A (Links)</option>
-              <option value="B">Farbe B (Rechts/Spiegel)</option>
+              <option value="auto">Auto (Symmetrie)</option>
+              <option value="A">Farbe 1 (Links)</option>
+              <option value="B">Farbe 2 (Rechts)</option>
               <option value="Acc">Akzent</option>
               <option value="W">Weiß</option>
             </select>
-            <button type="button" class="btn-primary btn-sm" id="addDmxFxBtn">+ Fixture</button>
+            <button type="button" class="btn-primary btn-sm" id="addDmxFxBtn">+ Fixture auf Bühne &amp; DMX</button>
           </div>
         </div>
       </div>
@@ -403,6 +482,71 @@
       <div class="guide-card">
         <h2>Beamer / LED-Wand &amp; OBS Studio</h2>
         <p><strong>Beamer-Visual (LED-Wand)</strong> öffnet <code>/backdrop</code> als reines Vollbild-Visual für Beamer oder LED-Wände. <strong>Virtuelle Bühne</strong> (<code>/visual</code>) zeigt zusätzlich Traversen, Lampen &amp; Publikum — beide URLs lassen sich auch direkt als OBS Browser-Quelle (1920×1080) nutzen.</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Custom Fixture Builder & OFL / QLC+ Importer Modal Dialog -->
+  <dialog id="fixtureBuilderDialog" aria-labelledby="builder-title" closedby="any">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="builder-title">Fixture-Builder &amp; OFL / QLC+ Importer</h1>
+        <form method="dialog">
+          <button type="submit" value="close" autofocus>Schließen</button>
+        </form>
+      </div>
+
+      <div class="row-inline">
+        <button type="button" class="btn-sm btn-active" id="bldTabCustom">Eigener Kanal-Editor</button>
+        <button type="button" class="btn-sm" id="bldTabImport">Import: OFL (.json) / QLC+ (.qxf)</button>
+      </div>
+
+      <!-- Pane A: Custom Channel Builder -->
+      <div id="bldPaneCustom" style="display:flex;flex-direction:column;gap:10px">
+        <div class="form-grid">
+          <input type="text" id="bldManuf" placeholder="Hersteller (z. B. Eurolite, Cameo)">
+          <input type="text" id="bldName" placeholder="Modellname (z. B. TMH-X4 15ch)">
+        </div>
+        <div class="row-inline">
+          <select id="bldCategory" aria-label="Kategorie">
+            <option value="head">Moving Head / Laser</option>
+            <option value="wash">Wash / LED PAR / KLS</option>
+            <option value="bars">LED-Bar / Matrix</option>
+            <option value="strobe">Strobo / Blinder / Nebel</option>
+          </select>
+          <select id="bldVisualType" aria-label="Bühnen-Darstellung"></select>
+          <button type="button" class="btn-sm" id="bldAddChBtn">+ Kanal hinzufügen</button>
+        </div>
+
+        <div class="builder-channels" id="bldChannelsList"></div>
+
+        <div class="row-inline" style="justify-content:space-between">
+          <button type="button" class="btn-sm" id="bldExportJsonBtn">Als JSON exportieren (für GitHub PR)</button>
+          <button type="button" class="btn-primary btn-sm" id="bldSaveBtn">Profil speichern</button>
+        </div>
+      </div>
+
+      <!-- Pane B: OFL JSON / QLC+ QXF Importer -->
+      <div id="bldPaneImport" hidden style="display:flex;flex-direction:column;gap:10px">
+        <div class="hint-box">
+          Lade eine beliebige Datei aus der <strong>Open Fixture Library (<code>.json</code>)</strong> oder aus <strong>QLC+ (<code>.qxf</code>)</strong> — TaktLux erkennt automatisch Pan, Tilt, 16-bit Fine, Dimmer, RGBW, Amber, UV, Strobe, Color Wheel &amp; Gobos.
+        </div>
+        <input type="file" id="oflFileInput" accept=".json,.qxf,application/json,application/xml,text/xml" aria-label="OFL JSON oder QLC+ QXF Datei wählen">
+        <div id="oflParsedBox" hidden style="display:flex;flex-direction:column;gap:8px">
+          <div class="row-inline">
+            <strong id="oflFixtureTitle" style="flex:1"></strong>
+            <select id="oflModeSelect" aria-label="DMX Modus wählen"></select>
+          </div>
+          <div class="builder-preview-list" id="oflChannelPreview"></div>
+          <div class="row-inline" style="justify-content:flex-end">
+            <button type="button" class="btn-primary btn-sm" id="oflConfirmImportBtn">Modus in Bibliothek importieren</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="customProfilesSection" style="border-top:1px solid var(--border);padding-top:10px">
+        <h2 class="card-title" style="margin-bottom:6px">Eigene / importierte Profile</h2>
+        <div id="customProfilesList" class="row-inline"></div>
       </div>
     </div>
   </dialog>

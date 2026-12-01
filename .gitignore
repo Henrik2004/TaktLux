@@ -1,3 +1,11 @@
-.idea
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
 __pycache__/
 *.pyc
+node_modules/
+
+# Keep private user configs & uploaded DJ logos out of Git
+data/*
+!data/config.example.json

@@ -1,10 +1,12 @@
 {
   "name": "taktlux",
   "version": "1.0.0",
-  "description": "TaktLux — Audio-reactive DJ Lightshow & Visual Controller (USB-DMX, Art-Net, Wolfmix OS2L/MIDI)",
+  "license": "GPL-3.0-only",
+  "description": "TaktLux — Open-Source Audio-Reactive DJ Lightshow, DMX & Visual Controller (USB-DMX, Art-Net, Wolfmix OS2L/MIDI)",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node tests/verify.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

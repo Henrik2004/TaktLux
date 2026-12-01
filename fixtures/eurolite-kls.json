@@ -1,0 +1,50 @@
+[
+  {
+    "id": "kls_bar_15ch_a",
+    "manufacturer": "Eurolite",
+    "name": "KLS 4er-Bar (15ch: Prog/Dim/Strobe + 4xRGB)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "fixed", "value": 0 },
+      { "role": "dimmer" },
+      { "role": "fixed", "value": 0 },
+      { "role": "seg_r", "segment": 0 },
+      { "role": "seg_g", "segment": 0 },
+      { "role": "seg_b", "segment": 0 },
+      { "role": "seg_r", "segment": 1 },
+      { "role": "seg_g", "segment": 1 },
+      { "role": "seg_b", "segment": 1 },
+      { "role": "seg_r", "segment": 2 },
+      { "role": "seg_g", "segment": 2 },
+      { "role": "seg_b", "segment": 2 },
+      { "role": "seg_r", "segment": 3 },
+      { "role": "seg_g", "segment": 3 },
+      { "role": "seg_b", "segment": 3 }
+    ]
+  },
+  {
+    "id": "kls_bar_15ch_b",
+    "manufacturer": "Eurolite",
+    "name": "KLS 4er-Bar (15ch: 4xRGB + Strobe/Speed/Dim)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "seg_r", "segment": 0 },
+      { "role": "seg_g", "segment": 0 },
+      { "role": "seg_b", "segment": 0 },
+      { "role": "seg_r", "segment": 1 },
+      { "role": "seg_g", "segment": 1 },
+      { "role": "seg_b", "segment": 1 },
+      { "role": "seg_r", "segment": 2 },
+      { "role": "seg_g", "segment": 2 },
+      { "role": "seg_b", "segment": 2 },
+      { "role": "seg_r", "segment": 3 },
+      { "role": "seg_g", "segment": 3 },
+      { "role": "seg_b", "segment": 3 },
+      { "role": "fixed", "value": 0 },
+      { "role": "fixed", "value": 0 },
+      { "role": "dimmer" }
+    ]
+  }
+]

@@ -21,12 +21,35 @@ const { spawn } = require('node:child_process');
 
 const PORT = Number(process.env.PORT || 8765);
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.TAKTLUX_DATA_DIR ? path.resolve(process.env.TAKTLUX_DATA_DIR) : path.join(__dirname, 'data');
+const FIXTURES_DIR = path.join(__dirname, 'fixtures');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 
 if (!fs.existsSync(DATA_DIR)) {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
 }
+
+function loadBuiltinFixtures() {
+  const map = {};
+  if (!fs.existsSync(FIXTURES_DIR)) return map;
+  try {
+    const files = fs.readdirSync(FIXTURES_DIR).filter(f => f.endsWith('.json')).sort();
+    for (const file of files) {
+      const parsed = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, file), 'utf8'));
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of list) {
+        if (item && item.id && Array.isArray(item.channels)) {
+          map[item.id] = { ...item, builtin: true };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[fixtures] error loading builtin fixtures:', err.message);
+  }
+  return map;
+}
+
+const builtinProfiles = loadBuiltinFixtures();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -102,7 +125,9 @@ function defaultConfig() {
       beamsOver: 0.55,
     },
     customFixtures: null,
+    rigFixtures: [],
     savedRigs: {},
+    customProfiles: {},
     logoUrl: '',
   };
 }
@@ -593,7 +618,9 @@ function handleWsMessage(client, raw) {
       if (msg.dmxPatch) appConfig.dmxPatch = msg.dmxPatch;
       if (msg.show) appConfig.show = { ...appConfig.show, ...msg.show };
       if ('customFixtures' in msg) appConfig.customFixtures = msg.customFixtures;
+      if (Array.isArray(msg.rigFixtures)) appConfig.rigFixtures = msg.rigFixtures;
       if (msg.savedRigs && typeof msg.savedRigs === 'object') appConfig.savedRigs = msg.savedRigs;
+      if (msg.customProfiles && typeof msg.customProfiles === 'object') appConfig.customProfiles = msg.customProfiles;
       saveConfig();
       break;
 
@@ -667,6 +694,106 @@ const server = http.createServer(async (req, res) => {
       saveConfig();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, logoUrl: appConfig.logoUrl }));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (pathname === '/api/fixtures' && req.method === 'GET') {
+    const custom = appConfig.customProfiles || {};
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      builtin: builtinProfiles,
+      custom,
+      all: { ...builtinProfiles, ...custom },
+    }));
+    return;
+  }
+
+  if (pathname === '/api/fixtures' && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req)).toString('utf8'));
+      const prof = body.profile || body;
+      if (!prof || !prof.id || !Array.isArray(prof.channels) || !prof.channels.length) {
+        throw new Error('Ungültiges Fixture-Profil (id und channels erforderlich).');
+      }
+      if (!appConfig.customProfiles || typeof appConfig.customProfiles !== 'object') {
+        appConfig.customProfiles = {};
+      }
+      const cleanId = String(prof.id).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 64);
+      const saved = {
+        id: cleanId,
+        manufacturer: String(prof.manufacturer || 'Custom').slice(0, 64),
+        name: String(prof.name || cleanId).slice(0, 96),
+        category: String(prof.category || 'wash'),
+        visualType: Number.isFinite(prof.visualType) ? prof.visualType : 1,
+        source: prof.source || 'custom',
+        builtin: false,
+        channels: prof.channels.slice(0, 64).map(c => ({
+          role: String(c.role || 'fixed'),
+          ...(c.value !== undefined ? { value: Number(c.value) || 0 } : {}),
+          ...(c.segment !== undefined ? { segment: Number(c.segment) || 0 } : {}),
+        })),
+      };
+      appConfig.customProfiles[cleanId] = saved;
+      saveConfig();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, profile: saved }));
+    } catch (err) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
+    return;
+  }
+
+  if (pathname.startsWith('/api/fixtures/') && req.method === 'DELETE') {
+    const id = decodeURIComponent(pathname.slice('/api/fixtures/'.length));
+    if (appConfig.customProfiles && appConfig.customProfiles[id]) {
+      delete appConfig.customProfiles[id];
+      saveConfig();
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (pathname === '/api/project/export' && req.method === 'GET') {
+    const bundle = {
+      format: 'taktlux-project',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      show: appConfig.show,
+      rigFixtures: appConfig.rigFixtures,
+      savedRigs: appConfig.savedRigs,
+      customProfiles: appConfig.customProfiles,
+      midi: appConfig.midi,
+      os2l: appConfig.os2l,
+      artnet: appConfig.artnet,
+    };
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="show.taktlux.json"',
+    });
+    res.end(JSON.stringify(bundle, null, 2));
+    return;
+  }
+
+  if (pathname === '/api/project/import' && req.method === 'POST') {
+    try {
+      const body = JSON.parse((await readBody(req)).toString('utf8'));
+      if (!body || typeof body !== 'object') throw new Error('Ungültige Projektdatei');
+      if (body.show) appConfig.show = { ...appConfig.show, ...body.show };
+      if (Array.isArray(body.rigFixtures)) appConfig.rigFixtures = body.rigFixtures;
+      if (body.savedRigs && typeof body.savedRigs === 'object') appConfig.savedRigs = { ...appConfig.savedRigs, ...body.savedRigs };
+      if (body.customProfiles && typeof body.customProfiles === 'object') appConfig.customProfiles = { ...appConfig.customProfiles, ...body.customProfiles };
+      if (body.midi) appConfig.midi = { ...appConfig.midi, ...body.midi };
+      if (body.os2l) appConfig.os2l = { ...appConfig.os2l, ...body.os2l };
+      if (body.artnet) appConfig.artnet = { ...appConfig.artnet, ...body.artnet };
+      saveConfig();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, config: appConfig }));
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: err.message }));
