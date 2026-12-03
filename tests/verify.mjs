@@ -75,6 +75,8 @@ await test('Built-in fixtures/*.json load cleanly (>= 14 profiles)', () => {
   assert.ok(profiles.moving_head, 'moving_head missing');
   assert.ok(profiles.kls_bar_15ch_a, 'kls_bar_15ch_a missing');
   assert.ok(profiles.halogen_blinder_2, 'halogen_blinder_2 missing');
+  assert.ok(profiles.up_mh1915_15ch_a && profiles.up_mh1915_15ch_a.channels.length === 15, 'up_mh1915_15ch_a 15ch missing');
+  assert.ok(profiles.up_mh1915_23ch && profiles.up_mh1915_23ch.channels.length === 23, 'up_mh1915_23ch 23ch missing');
 });
 
 await test('Node.js syntax check on server.js and all public/js/*.js', () => {
@@ -94,7 +96,17 @@ await test('Python AST syntax check on dmx-bridge.py', () => {
 // Import ES Modules directly in Node
 const fixLib = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'fixture-library.js')).href);
 const hwBridges = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'hardware-bridges.js')).href);
+const showEngineMod = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'show-engine.js')).href);
 const i18n = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'i18n.js')).href);
+
+await test('All static getElementById() references in app.js exist in index.html', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
+  const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+  const refs = [...js.matchAll(/getElementById\('([^']+)'\)/g)].map(m => m[1]);
+  const missing = [...new Set(refs.filter(r => !ids.has(r)))];
+  assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
+});
 
 await test('i18n DE and EN dictionaries have identical keys and interpolate variables', () => {
   const deKeys = Object.keys(i18n.TRANSLATIONS.de).sort();
@@ -279,6 +291,42 @@ await test('migrateLegacyConfig merges Henrik legacy customFixtures + dmxPatch w
   assert.equal(fixLib.detectDmxCollisions(migrated, profiles).length, 0);
 });
 
+await test('Rig Editor helpers (snap, mirror L<->R, align Y, distribute X, autoPatch) work accurately', () => {
+  const profiles = loadBuiltinProfiles();
+  // Magnetic snap to center & truss line
+  const snapped = fixLib.snapStageCoords(0.506, 0.145, true);
+  assert.equal(snapped.x, 0.5);
+  assert.equal(snapped.y, 0.14);
+
+  // Mirror L <-> R swaps x, angle, name and picks next free DMX address
+  const src = {
+    id: 'mh_l', name: 'Wash Links', t: 0, x: 0.25, y: 0.66, a: 285,
+    profileId: 'moving_head', dmxEnabled: true, universe: 0, addr: 1,
+  };
+  const mir = fixLib.mirrorFixtureLR(src, [src], profiles);
+  assert.equal(mir.x, 0.75);
+  assert.equal(mir.a, 255);
+  assert.equal(mir.name, 'Wash Rechts');
+  assert.equal(mir.addr, 9);
+
+  // Auto-patch packs colliding fixtures gap-free
+  const rig = [
+    { id: 'f1', name: 'MH 1', t: 0, x: 0.2, y: 0.66, a: 270, profileId: 'moving_head', dmxEnabled: true, universe: 0, addr: 5 },
+    { id: 'f2', name: 'MH 2', t: 0, x: 0.4, y: 0.52, a: 270, profileId: 'moving_head', dmxEnabled: true, universe: 0, addr: 7 },
+    { id: 'f3', name: 'PAR',  t: 1, x: 0.5, y: 0.14, a: 90,  profileId: 'rgb_par',     dmxEnabled: true, universe: 0, addr: 5 },
+  ];
+  assert.ok(fixLib.detectDmxCollisions(rig, profiles).length > 0);
+  fixLib.autoPatchRig(rig, profiles, 1);
+  assert.equal(fixLib.detectDmxCollisions(rig, profiles).length, 0);
+
+  // Align Y & Distribute X on Moving Head group
+  fixLib.alignFixturesY(rig, rig[0]);
+  assert.equal(rig[1].y, 0.66);
+  assert.equal(rig[2].y, 0.14); // PAR untouched
+  fixLib.distributeFixturesX(rig, rig[0]);
+  assert.ok(Math.abs((rig[0].x + rig[1].x) - 1.0) < 0.01, 'Distributed pair should be symmetric around 0.5');
+});
+
 // ---------------------------------------------------------------------------
 // 4. Generic Channel-Driven DMX512 Compiler Unit Tests
 // ---------------------------------------------------------------------------
@@ -378,6 +426,213 @@ await test('LED Strobe forces pure white on LEDs while protecting Halogen Blinde
   const darkFrame = { ...strobeFrame, strobeVal: 0, blinder: 0, master: 0, states: [{ id: 'par1', inten: 0, col: [0, 0, 0] }] };
   u = engine.compute(darkFrame, rig, profiles);
   assert.deepEqual(Array.from(u.slice(0, 5)), [255, 255, 255, 255, 255], 'Locate must flash white at 100%');
+
+  // Verify KLS 4-segment mirror symmetry [A, B, B, A] in live mode (NOT [A, B, A, A]!)
+  engine.locateId = null;
+  const klsSymFrame = {
+    master: 1, black: 0, strobeVal: 0, blinder: 0, dropT: 1, L: 0.8, beatNo: 1,
+    cA: [1, 0, 0], cB: [0, 0, 1],
+    states: [
+      { id: 'par1', inten: 0, col: [0, 0, 0] },
+      { id: 'hal1', inten: 0, col: [0, 0, 0] },
+      { id: 'kls1', inten: 1, col: [1, 0, 0] },
+    ],
+  };
+  u = engine.compute(klsSymFrame, rig, profiles);
+  // kls1 is at addr 20 (idx 19), seg0 RGB = idx 22..24, seg1 = 25..27, seg2 = 28..30, seg3 = 31..33
+  assert.deepEqual(Array.from(u.slice(22, 25)), [255, 0, 0], 'KLS Spot 1 (outer L) must be cA (Red)');
+  assert.deepEqual(Array.from(u.slice(25, 28)), [0, 0, 255], 'KLS Spot 2 (inner L) must be cB (Blue)');
+  assert.deepEqual(Array.from(u.slice(28, 31)), [0, 0, 255], 'KLS Spot 3 (inner R) must be cB (Blue)');
+  assert.deepEqual(Array.from(u.slice(31, 34)), [255, 0, 0], 'KLS Spot 4 (outer R) must be cA (Red)');
+});
+
+await test('DmxUniverseEngine setTestPose drives Pan/Tilt directly to Min/Mid/Max limits', () => {
+  const engine = new hwBridges.DmxUniverseEngine();
+  const profiles = loadBuiltinProfiles();
+  const rig = [{
+    id: 'mh_cal', profileId: 'moving_head', dmxEnabled: true, addr: 1,
+    panRange: [20, 80], tiltRange: [10, 90], invertPan: false, invertTilt: false, dimLimit: 100,
+  }];
+  const baseFrame = { master: 1, strobeVal: 0, blinder: 0, states: [{ id: 'mh_cal', pan: 0.5, tilt: 0.5, inten: 0.2, col: [1, 0, 0] }] };
+
+  engine.setTestPose('mh_cal', 0, 0, 5000);
+  let u = engine.compute(baseFrame, rig, profiles);
+  assert.ok(Math.abs(u[0] - Math.round(0.20 * 255)) <= 1, `Expected Min Pan ~51, got ${u[0]}`);
+  assert.ok(Math.abs(u[1] - Math.round(0.10 * 255)) <= 1, `Expected Min Tilt ~26, got ${u[1]}`);
+
+  engine.setTestPose('mh_cal', 1, 1, 5000);
+  u = engine.compute(baseFrame, rig, profiles);
+  assert.ok(Math.abs(u[0] - Math.round(0.80 * 255)) <= 1, `Expected Max Pan ~204, got ${u[0]}`);
+  assert.ok(Math.abs(u[1] - Math.round(0.90 * 255)) <= 1, `Expected Max Tilt ~230, got ${u[1]}`);
+
+  engine.clearTestPose();
+
+  // Verify UP-MH1915 15ch exact manual mapping (Ch6 Focus/Zoom, Ch7 Dimmer, Ch9-10 Auto OFF=0, Ch11-14 RGBW, Ch15 Reset=0)
+  const mhRig = [{
+    id: 'up1', profileId: 'up_mh1915_15ch_a', dmxEnabled: true, addr: 17,
+    panRange: [0, 100], tiltRange: [0, 100], dimLimit: 100,
+  }];
+  const mhFrame = { master: 1, L: 0.9, dropT: 1.0, beatPulse: 0.8, strobeVal: 0, blinder: 0, states: [{ id: 'up1', pan: 0.5, tilt: 0.5, inten: 1, col: [1, 0, 0] }] };
+  u = engine.compute(mhFrame, mhRig, profiles);
+  assert.ok(u[16 + 5] > 0 && u[16 + 5] < 255, `UP-MH1915 Ch6 Focus/Zoom must be active, got ${u[16 + 5]}`);
+  assert.equal(u[16 + 6], 255, 'UP-MH1915 Ch7 Total Dimming must be 255');
+  assert.equal(u[16 + 7], 0, 'UP-MH1915 Ch8 Strobe must be 0 when not strobing');
+  assert.equal(u[16 + 8], 0, 'UP-MH1915 Ch9 Self-Moving must stay 0');
+  assert.equal(u[16 + 9], 0, 'UP-MH1915 Ch10 Self-Moving Speed must stay 0');
+  assert.equal(u[16 + 10], 255, 'UP-MH1915 Ch11 Red must be 255');
+  assert.equal(u[16 + 11], 0, 'UP-MH1915 Ch12 Green must be 0 on pure Red');
+  assert.equal(u[16 + 12], 0, 'UP-MH1915 Ch13 Blue must be 0 on pure Red');
+  assert.equal(u[16 + 13], 0, 'UP-MH1915 Ch14 White must be 0 on pure Red (no pink washout!)');
+  assert.equal(u[16 + 14], 0, 'UP-MH1915 Ch15 Reset must stay 0');
+
+  // Verify UP-MH1915 23ch 3-Ring RGBW exact manual mapping (Ch11-14 R1..W1, Ch15-18 R2..W2, Ch19-22 R3..W3, Ch23 Reset=0)
+  const prof23 = profiles['up_mh1915_23ch'];
+  assert.ok(prof23, 'up_mh1915_23ch profile must exist');
+  assert.equal(prof23.channels.length, 23, 'up_mh1915_23ch must have exactly 23 channels');
+  const rig23 = [{
+    id: 'up23', profileId: 'up_mh1915_23ch', dmxEnabled: true, addr: 17,
+    panRange: [0, 100], tiltRange: [0, 100], dimLimit: 100,
+  }];
+  // Live Drop frame: primary Red (cA), contrast Blue (cB) -> Ring 1 & 3 = Red (W=0), Ring 2 = Blue (W=0)
+  const dropFrame23 = {
+    master: 1, black: 0, L: 0.9, dropT: 1.0, beatPulse: 1.0, strobeVal: 0, blinder: 0,
+    cA: [1, 0, 0], cB: [0, 0, 1],
+    states: [{ id: 'up23', pan: 0.5, tilt: 0.5, inten: 1, col: [1, 0, 0] }],
+  };
+  u = engine.compute(dropFrame23, rig23, profiles);
+  assert.equal(u[16 + 4], 0, '23ch Ch5 Speed must be 0');
+  assert.equal(u[16 + 6], 255, '23ch Ch7 Dimmer must be 255');
+  assert.equal(u[16 + 8], 0, '23ch Ch9 Self-Moving must be 0');
+  assert.equal(u[16 + 9], 0, '23ch Ch10 Self-Moving Speed must be 0');
+  assert.deepEqual(Array.from(u.slice(16 + 10, 16 + 14)), [255, 0, 0, 0], '23ch Ring 1 (Ch11-14) must be pure Red (W1=0)');
+  assert.deepEqual(Array.from(u.slice(16 + 14, 16 + 18)), [0, 0, 255, 0], '23ch Ring 2 (Ch15-18) must be pure contrast Blue (W2=0)');
+  assert.deepEqual(Array.from(u.slice(16 + 18, 16 + 22)), [255, 0, 0, 0], '23ch Ring 3 (Ch19-22) must be pure Red (W3=0)');
+  assert.equal(u[16 + 22], 0, '23ch Ch23 Reset must stay 0');
+
+  // Test Scene on 23ch head: pure White -> all 3 rings R=G=B=W=255
+  const whiteTest23 = {
+    ...dropFrame23, testScene: 'colors',
+    states: [{ id: 'up23', pan: 0.5, tilt: 0.5, inten: 1, col: [1, 1, 1] }],
+  };
+  u = engine.compute(whiteTest23, rig23, profiles);
+  assert.deepEqual(Array.from(u.slice(16 + 10, 16 + 14)), [255, 255, 255, 255], '23ch White must engage W1=255');
+  assert.deepEqual(Array.from(u.slice(16 + 14, 16 + 18)), [255, 255, 255, 255], '23ch White must engage W2=255');
+  assert.deepEqual(Array.from(u.slice(16 + 18, 16 + 22)), [255, 255, 255, 255], '23ch White must engage W3=255');
+});
+
+await test('ShowEngine starts in STANDBY (zero DMX) and fixed Test Scenes output pure symmetric RGBW', () => {
+  const show = new showEngineMod.ShowEngine();
+  const dmx = new hwBridges.DmxUniverseEngine();
+  const profiles = loadBuiltinProfiles();
+  show.fixtures = [
+    { id: 'm1', t: 0, x: 0.25, y: 0.8, a: 270, profileId: 'up_mh1915_15ch_a', dmxEnabled: true, addr: 17, panRange: [20, 80], tiltRange: [40, 80], dimLimit: 100 },
+    { id: 'm2', t: 0, x: 0.75, y: 0.8, a: 270, profileId: 'up_mh1915_15ch_a', dmxEnabled: true, addr: 33, panRange: [20, 80], tiltRange: [40, 80], dimLimit: 100 },
+  ];
+
+  // Default state = STANDBY -> all 512 DMX channels must be 0
+  assert.equal(show.running, false);
+  const standbyFrame = show.step(0.025);
+  assert.equal(standbyFrame.standby, true);
+  assert.equal(standbyFrame.phaseLabel, 'STANDBY');
+  let u = dmx.compute(standbyFrame, show.fixtures, profiles);
+  assert.ok(u.every(v => v === 0), 'STANDBY must output 0 on all 512 DMX channels');
+
+  // Fixed Test Scene 'fan' -> Left=Pure Red (pan < 0.5), Right=Pure Blue (pan > 0.5), mirrored symmetrically!
+  show.setTestScene('fan');
+  const fanFrame = show.step(0.025);
+  assert.equal(fanFrame.phaseLabel, 'TEST');
+  assert.ok(Math.abs((fanFrame.states[0].pan + fanFrame.states[1].pan) - 1.0) < 0.001, 'Fan test scene must mirror Pan symmetrically around 0.5');
+  u = dmx.compute(fanFrame, show.fixtures, profiles);
+  // m1 at addr 17 (idx 16): R=ch11(idx 26)=255, G=0, B=0, W=0
+  assert.equal(u[16 + 10], 255);
+  assert.equal(u[16 + 11], 0);
+  assert.equal(u[16 + 12], 0);
+  assert.equal(u[16 + 13], 0, 'Pure Red in Fan test scene must have White=0');
+  // m2 at addr 33 (idx 32): R=0, G=0, B=ch13(idx 44)=255, W=0
+  assert.equal(u[32 + 10], 0);
+  assert.equal(u[32 + 12], 255);
+  assert.equal(u[32 + 13], 0, 'Pure Blue in Fan test scene must have White=0');
+  assert.equal(u[16 + 4], 0, 'Speed channel must be 0 for lag-free tracking');
+
+  // Verify moveSize = 0 holds Moving Heads calmly at center 0.5 while running
+  show.setTestScene('off');
+  show.setRunning(true);
+  show.settings.moveSize = 0;
+  show.settings.moveSpeed = 0.2;
+  for (let k = 0; k < 20; k++) show.step(0.025);
+  const stillFrame = show.step(0.025);
+  assert.ok(Math.abs(stillFrame.states[0].pan - 0.5) < 0.02, `Expected center pan ~0.5 when moveSize=0, got ${stillFrame.states[0].pan}`);
+  assert.ok(Math.abs(stillFrame.states[0].tilt - 0.5) < 0.02, `Expected center tilt ~0.5 when moveSize=0, got ${stillFrame.states[0].tilt}`);
+
+  // Verify Auto genPalette() ALWAYS produces pure deep stage colors (min(R,G,B) === 0, zero pastel/white washout!)
+  for (let seed = 1; seed <= 50; seed++) {
+    const pal = showEngineMod.genPalette(seed * 137);
+    for (let cIdx = 0; cIdx < 4; cIdx++) {
+      const [r, g, b] = pal[cIdx];
+      assert.equal(Math.min(r, g, b), 0, `Auto palette seed ${seed} color ${cIdx} [${r},${g},${b}] must have min channel = 0 (no whitish washout)`);
+      assert.ok(Math.max(r, g, b) >= 0.85, `Auto palette seed ${seed} color ${cIdx} must stay vivid`);
+    }
+  }
+});
+
+await test('ShowEngine Silence / Pause idleMode (chill, continue, static, blackout) prevents unwanted darkness', () => {
+  const show = new showEngineMod.ShowEngine();
+  show.fixtures = [
+    { id: 'm1', t: 0, x: 0.25, y: 0.8, a: 270, profileId: 'up_mh1915_15ch_a', dmxEnabled: true, addr: 17, dimLimit: 100 },
+    { id: 'm2', t: 0, x: 0.75, y: 0.8, a: 270, profileId: 'up_mh1915_15ch_a', dmxEnabled: true, addr: 33, dimLimit: 100 },
+  ];
+  show.setRunning(true);
+  // Mock live audio source returning pure silence (rms = 0)
+  show.audioMode = 'system';
+  show.analyser = {};
+  show._analyzeLive = () => ({
+    bands: new Float32Array(16),
+    rms: 0,
+    bassLin: 0,
+    beat: false,
+    roll: false,
+    rollIoi: 1.0,
+    centroid: 0,
+  });
+
+  // 1. 'chill' (default slow random demo) stays bright and enters AMBIENT without strobing
+  show.settings.idleMode = 'chill';
+  let frame;
+  for (let k = 0; k < 120; k++) frame = show.step(0.05); // 6s silence
+  assert.equal(frame.phaseLabel, 'AMBIENT', `Expected AMBIENT in chill idle, got ${frame.phaseLabel}`);
+  assert.equal(frame.ambientIdle, true);
+  assert.equal(frame.strobeVal, 0, 'No auto-strobe during silence idle');
+  assert.ok(frame.black < 0.05, `Expected black~0 in chill idle, got ${frame.black}`);
+  assert.ok(frame.states[0].inten > 0.4, `Expected lit head in chill idle, got ${frame.states[0].inten}`);
+
+  // 2. 'continue' keeps running smoothly without fading dark
+  show.settings.idleMode = 'continue';
+  const prevTmv = show.tmv;
+  for (let k = 0; k < 40; k++) frame = show.step(0.05); // +2s
+  assert.ok(show.tmv > prevTmv + 1.0, 'Continue mode must keep moving heads smoothly');
+  assert.ok(frame.black < 0.05, 'Continue mode must not fade to black');
+  assert.ok(frame.states[0].inten > 0.4, 'Continue mode must keep lights illuminated');
+
+  // 3. 'static' holds calm static ambient fan & distinct rainbow colors
+  show.settings.idleMode = 'static';
+  show.settings.idleColor = 'rainbow';
+  for (let k = 0; k < 60; k++) frame = show.step(0.05); // +3s
+  assert.equal(frame.staticIdle, true);
+  assert.ok(frame.states[0].inten > 0.55, `Expected steady ambient brightness in static mode, got ${frame.states[0].inten}`);
+  assert.ok(Math.abs(frame.states[0].col[1] - frame.states[1].col[1]) > 0.25, 'Rainbow static mode must give heads distinct colors');
+
+  // 4. Manual Blackout STILL overrides every idleMode immediately
+  show.blackout = true;
+  for (let k = 0; k < 20; k++) frame = show.step(0.05);
+  assert.equal(frame.phaseLabel, 'BLACKOUT');
+  assert.ok(frame.black > 0.95, 'Manual blackout must always darken the stage');
+
+  // 5. 'blackout' idleMode fades dark on silence when manual blackout is off
+  show.blackout = false;
+  show.settings.idleMode = 'blackout';
+  for (let k = 0; k < 80; k++) frame = show.step(0.05); // 4s silence
+  assert.equal(frame.phaseLabel, 'BLACKOUT');
+  assert.ok(frame.black > 0.85, `Expected fade to black in blackout idleMode, got ${frame.black}`);
 });
 
 // ---------------------------------------------------------------------------

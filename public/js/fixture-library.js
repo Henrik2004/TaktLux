@@ -19,14 +19,16 @@ export const CHANNEL_ROLES = [
   { id: 'tilt',          label: 'Tilt (Vertikal)' },
   { id: 'tilt_fine',     label: 'Tilt Fine (16-bit)' },
   { id: 'speed',         label: 'Pan/Tilt Speed' },
+  { id: 'zoom',          label: 'Zoom (Beam ↔ Wash)' },
   { id: 'strobe',        label: 'Shutter / Strobe' },
   { id: 'color_wheel',   label: 'Color Wheel / Farbrad' },
   { id: 'gobo',          label: 'Gobo' },
   { id: 'halogen_dim',   label: 'Halogen Blinder (Pre-Heat + Cap)' },
   { id: 'halogen_dim_2', label: 'Halogen Blinder Ch 2 (R / Pre-Heat)' },
-  { id: 'seg_r',         label: 'Segment Rot (KLS / Bar)' },
-  { id: 'seg_g',         label: 'Segment Grün (KLS / Bar)' },
-  { id: 'seg_b',         label: 'Segment Blau (KLS / Bar)' },
+  { id: 'seg_r',         label: 'Segment Rot (KLS / Bar / Ring)' },
+  { id: 'seg_g',         label: 'Segment Grün (KLS / Bar / Ring)' },
+  { id: 'seg_b',         label: 'Segment Blau (KLS / Bar / Ring)' },
+  { id: 'seg_w',         label: 'Segment Weiß (Ring / Bar)' },
   { id: 'laser_mode',    label: 'Laser Mode / Enable' },
   { id: 'laser_pattern', label: 'Laser Pattern' },
   { id: 'fog',           label: 'Nebel / Haze / CO2' },
@@ -182,6 +184,7 @@ function mapOflCapability(cap, chName = '') {
   if (type === 'Tilt' || type === 'TiltContinuous') return { role: 'tilt' };
   if (type === 'Intensity') return { role: 'dimmer' };
   if (type === 'PanTiltSpeed') return { role: 'speed' };
+  if (type === 'Zoom') return { role: 'zoom' };
   if (type === 'ShutterStrobe') return { role: 'strobe' };
   if (type === 'ColorPreset' || type === 'WheelShake') return { role: 'color_wheel' };
   if (type === 'WheelSlot' || type === 'WheelRotation') {
@@ -205,6 +208,7 @@ function mapOflCapability(cap, chName = '') {
   if (lowName.includes('pan')) return { role: 'pan' };
   if (lowName.includes('tilt')) return { role: 'tilt' };
   if (lowName.includes('dimmer') || lowName.includes('intensity')) return { role: 'dimmer' };
+  if (lowName.includes('zoom')) return { role: 'zoom' };
   if (lowName.includes('strobe') || lowName.includes('shutter')) return { role: 'strobe' };
   if (lowName === 'red' || lowName.startsWith('red ')) return { role: 'r' };
   if (lowName === 'green' || lowName.startsWith('green ')) return { role: 'g' };
@@ -292,6 +296,7 @@ export function parseOflFixture(oflJson) {
         if (base.role === 'r') return { role: 'seg_r', segment: seg };
         if (base.role === 'g') return { role: 'seg_g', segment: seg };
         if (base.role === 'b') return { role: 'seg_b', segment: seg };
+        if (base.role === 'w') return { role: 'seg_w', segment: seg };
         return base;
       }
     }
@@ -548,3 +553,186 @@ export function migrateLegacyConfig(cfg, profileMap = {}) {
     }, idx, profileMap);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Ergonomic Rig Editor Helpers (Snap, Mirror L<->R, Align, Distribute, Auto-Patch)
+// ---------------------------------------------------------------------------
+export const TRUSS_SNAP_Y = [0.07, 0.14, 0.66, 0.745];
+
+export function snapStageCoords(rawX, rawY, snapEnabled = true) {
+  let x = Math.max(0.02, Math.min(0.98, Number(rawX) || 0.5));
+  let y = Math.max(0.03, Math.min(0.92, Number(rawY) || 0.5));
+  if (!snapEnabled) return { x, y };
+
+  if (Math.abs(x - 0.5) < 0.018) x = 0.5;
+  else x = Math.round(x / 0.025) * 0.025;
+
+  let snappedY = false;
+  for (const gy of TRUSS_SNAP_Y) {
+    if (Math.abs(y - gy) < 0.018) {
+      y = gy;
+      snappedY = true;
+      break;
+    }
+  }
+  if (!snappedY) y = Math.round(y / 0.025) * 0.025;
+
+  return {
+    x: Number(Math.max(0.02, Math.min(0.98, x)).toFixed(4)),
+    y: Number(Math.max(0.03, Math.min(0.92, y)).toFixed(4)),
+  };
+}
+
+export function mirrorFixtureLR(src, rigFixtures = [], profileMap = {}) {
+  const chCount = profileChannelCount(profileMap[src.profileId]);
+  const nextAddr = findNextFreeAddress(rigFixtures, profileMap, chCount, src.universe || 0);
+  const mx = Number(Math.max(0.02, Math.min(0.98, 1 - src.x)).toFixed(4));
+  const ma = ((180 - (Number(src.a) || 90)) % 360 + 360) % 360;
+
+  let mName = String(src.name || 'Fixture');
+  if (/\blinks\b/i.test(mName)) mName = mName.replace(/\blinks\b/i, 'Rechts');
+  else if (/\brechts\b/i.test(mName)) mName = mName.replace(/\brechts\b/i, 'Links');
+  else if (/\bleft\b/i.test(mName)) mName = mName.replace(/\bleft\b/i, 'Right');
+  else if (/\bright\b/i.test(mName)) mName = mName.replace(/\bright\b/i, 'Left');
+  else if (/\(L\)/i.test(mName)) mName = mName.replace(/\(L\)/i, '(R)');
+  else if (/\(R\)/i.test(mName)) mName = mName.replace(/\(R\)/i, '(L)');
+  else mName = `${mName} (${mx >= 0.5 ? 'R' : 'L'})`;
+
+  return normalizeFixtureInstance({
+    ...src,
+    id: `fx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    name: mName,
+    x: mx,
+    a: Math.round(ma),
+    addr: src.dmxEnabled ? nextAddr : src.addr,
+    panRange: Array.isArray(src.panRange) ? [...src.panRange] : [0, 100],
+    tiltRange: Array.isArray(src.tiltRange) ? [...src.tiltRange] : [0, 100],
+  }, rigFixtures.length, profileMap);
+}
+
+export function autoPatchRig(rigFixtures = [], profileMap = {}, startAddr = 1) {
+  const byUniv = new Map();
+  for (const fx of rigFixtures) {
+    if (!fx || !fx.dmxEnabled) continue;
+    const u = Number(fx.universe) || 0;
+    if (!byUniv.has(u)) byUniv.set(u, []);
+    byUniv.get(u).push(fx);
+  }
+  let patchedCount = 0;
+  for (const list of byUniv.values()) {
+    list.sort((a, b) => (Number(a.addr) || 1) - (Number(b.addr) || 1) || (a.x - b.x));
+    let cursor = Math.max(1, Number(startAddr) || 1);
+    for (const fx of list) {
+      const chCount = profileChannelCount(profileMap[fx.profileId]);
+      if (cursor + chCount - 1 > 512) cursor = Math.max(1, 513 - chCount);
+      fx.addr = cursor;
+      cursor += chCount;
+      patchedCount++;
+    }
+  }
+  return patchedCount;
+}
+
+function sameTypeGroup(a, b) {
+  const ga = (a.t === 0 || a.t === 9) ? 'mh' : String(a.t);
+  const gb = (b.t === 0 || b.t === 9) ? 'mh' : String(b.t);
+  return ga === gb;
+}
+
+export function alignFixturesY(rigFixtures = [], targetFixture) {
+  if (!targetFixture) return 0;
+  let count = 0;
+  for (const fx of rigFixtures) {
+    if (sameTypeGroup(fx, targetFixture)) {
+      fx.y = targetFixture.y;
+      count++;
+    }
+  }
+  return count;
+}
+
+export function distributeFixturesX(rigFixtures = [], targetFixture) {
+  if (!targetFixture) return 0;
+  const peers = rigFixtures.filter(fx => sameTypeGroup(fx, targetFixture));
+  if (peers.length < 2) return 0;
+  peers.sort((a, b) => a.x - b.x);
+  let left = peers[0].x;
+  let right = peers[peers.length - 1].x;
+  if (right - left < 0.08) {
+    left = 0.16;
+    right = 0.84;
+  } else {
+    // Make bounds symmetric around 0.5 when close to symmetric
+    const margin = Math.max(0.08, Math.min(0.42, (left + (1 - right)) * 0.5));
+    left = margin;
+    right = 1 - margin;
+  }
+  for (let i = 0; i < peers.length; i++) {
+    const t = i / (peers.length - 1);
+    peers[i].x = Number((left + t * (right - left)).toFixed(4));
+  }
+  return peers.length;
+}
+
+export const BUILDER_TEMPLATES = [
+  {
+    id: 'tpl_rgbw_par',
+    manufacturer: 'Template',
+    name: 'RGBW LED PAR (5ch)',
+    category: 'wash',
+    visualType: 1,
+    channels: [{ role: 'dimmer' }, { role: 'r' }, { role: 'g' }, { role: 'b' }, { role: 'w' }],
+  },
+  {
+    id: 'tpl_mh_8ch',
+    manufacturer: 'Template',
+    name: 'Moving Head RGBW (8ch)',
+    category: 'head',
+    visualType: 0,
+    channels: [
+      { role: 'pan' }, { role: 'tilt' }, { role: 'dimmer' }, { role: 'strobe' },
+      { role: 'r' }, { role: 'g' }, { role: 'b' }, { role: 'w' },
+    ],
+  },
+  {
+    id: 'tpl_mh_14ch',
+    manufacturer: 'Template',
+    name: 'Moving Head 16-bit Spot (14ch)',
+    category: 'head',
+    visualType: 9,
+    channels: [
+      { role: 'pan' }, { role: 'pan_fine' }, { role: 'tilt' }, { role: 'tilt_fine' },
+      { role: 'speed' }, { role: 'dimmer' }, { role: 'strobe' }, { role: 'color_wheel' },
+      { role: 'gobo' }, { role: 'r' }, { role: 'g' }, { role: 'b' }, { role: 'w' }, { role: 'fixed', value: 0 },
+    ],
+  },
+  {
+    id: 'tpl_bar_4seg',
+    manufacturer: 'Template',
+    name: 'LED Bar 4-Segment (12ch)',
+    category: 'bars',
+    visualType: 4,
+    channels: [
+      { role: 'seg_r', segment: 0 }, { role: 'seg_g', segment: 0 }, { role: 'seg_b', segment: 0 },
+      { role: 'seg_r', segment: 1 }, { role: 'seg_g', segment: 1 }, { role: 'seg_b', segment: 1 },
+      { role: 'seg_r', segment: 2 }, { role: 'seg_g', segment: 2 }, { role: 'seg_b', segment: 2 },
+      { role: 'seg_r', segment: 3 }, { role: 'seg_g', segment: 3 }, { role: 'seg_b', segment: 3 },
+    ],
+  },
+  {
+    id: 'tpl_strobe_3ch',
+    manufacturer: 'Template',
+    name: 'LED Strobe (3ch)',
+    category: 'strobe',
+    visualType: 2,
+    channels: [{ role: 'dimmer' }, { role: 'strobe' }, { role: 'fixed', value: 0 }],
+  },
+  {
+    id: 'tpl_halogen_2ch',
+    manufacturer: 'Template',
+    name: 'Halogen Blinder L/R (2ch)',
+    category: 'strobe',
+    visualType: 12,
+    channels: [{ role: 'halogen_dim' }, { role: 'halogen_dim_2' }],
+  },
+];

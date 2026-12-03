@@ -149,6 +149,66 @@
     ]
   },
   {
+    "id": "rgbwa_uv_par",
+    "manufacturer": "Generic",
+    "name": "LED PAR RGBAW+UV (7ch: Dim, R, G, B, W, A, UV)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "dimmer" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" },
+      { "role": "amber" },
+      { "role": "uv" }
+    ]
+  },
+  {
+    "id": "moving_head_spot_14",
+    "manufacturer": "Generic",
+    "name": "Moving Head Spot 16-bit (14ch: Pan/Tilt 16b, Color, Gobo, Dim, Strobe)",
+    "category": "head",
+    "visualType": 9,
+    "channels": [
+      { "role": "pan" },
+      { "role": "pan_fine" },
+      { "role": "tilt" },
+      { "role": "tilt_fine" },
+      { "role": "speed" },
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "color_wheel" },
+      { "role": "gobo" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" },
+      { "role": "fixed", "value": 0 }
+    ]
+  },
+  {
+    "id": "led_bar_4seg_12",
+    "manufacturer": "Generic",
+    "name": "LED Bar 4-Segment (12ch: 4x RGB)",
+    "category": "bars",
+    "visualType": 4,
+    "channels": [
+      { "role": "seg_r", "segment": 0 },
+      { "role": "seg_g", "segment": 0 },
+      { "role": "seg_b", "segment": 0 },
+      { "role": "seg_r", "segment": 1 },
+      { "role": "seg_g", "segment": 1 },
+      { "role": "seg_b", "segment": 1 },
+      { "role": "seg_r", "segment": 2 },
+      { "role": "seg_g", "segment": 2 },
+      { "role": "seg_b", "segment": 2 },
+      { "role": "seg_r", "segment": 3 },
+      { "role": "seg_g", "segment": 3 },
+      { "role": "seg_b", "segment": 3 }
+    ]
+  },
+  {
     "id": "fog",
     "manufacturer": "Generic",
     "name": "Fog / Haze / CO2 (1ch: Output)",

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "up_mh1915_15ch_a",
+    "manufacturer": "UPlight",
+    "name": "UP-MH1915 19x15W Wash Zoom (15ch)",
+    "category": "head",
+    "visualType": 0,
+    "channels": [
+      { "role": "pan" },
+      { "role": "pan_fine" },
+      { "role": "tilt" },
+      { "role": "tilt_fine" },
+      { "role": "speed" },
+      { "role": "zoom" },
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "fixed", "value": 0 },
+      { "role": "fixed", "value": 0 },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" },
+      { "role": "fixed", "value": 0 }
+    ]
+  },
+  {
+    "id": "up_mh1915_23ch",
+    "manufacturer": "UPlight",
+    "name": "UP-MH1915 19x15W Wash Zoom (23ch: 3-Ring RGBW Ch11-22)",
+    "category": "head",
+    "visualType": 0,
+    "channels": [
+      { "role": "pan" },
+      { "role": "pan_fine" },
+      { "role": "tilt" },
+      { "role": "tilt_fine" },
+      { "role": "speed" },
+      { "role": "zoom" },
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "fixed", "value": 0 },
+      { "role": "fixed", "value": 0 },
+      { "role": "seg_r", "segment": 0 },
+      { "role": "seg_g", "segment": 0 },
+      { "role": "seg_b", "segment": 0 },
+      { "role": "seg_w", "segment": 0 },
+      { "role": "seg_r", "segment": 1 },
+      { "role": "seg_g", "segment": 1 },
+      { "role": "seg_b", "segment": 1 },
+      { "role": "seg_w", "segment": 1 },
+      { "role": "seg_r", "segment": 2 },
+      { "role": "seg_g", "segment": 2 },
+      { "role": "seg_b", "segment": 2 },
+      { "role": "seg_w", "segment": 2 },
+      { "role": "fixed", "value": 0 }
+    ]
+  }
+]

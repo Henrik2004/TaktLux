@@ -6,12 +6,13 @@
 
 'use strict';
 
-import { ShowEngine, FX_TYPES, PALETTES, MOVE_PATTERNS, buildPresetRig } from './show-engine.js';
+import { ShowEngine, FX_TYPES, PALETTES, MOVE_PATTERNS, IDLE_MODES, IDLE_COLORS, buildPresetRig } from './show-engine.js';
 import { StageRenderer, BACKDROP_PATTERNS } from './visual-renderer.js';
 import { WolfmixMidiController, DmxUniverseEngine } from './hardware-bridges.js';
 import { getLang, setLang, t, applyI18n } from './i18n.js';
 import {
   CHANNEL_ROLES,
+  BUILDER_TEMPLATES,
   profileChannelCount,
   slugifyId,
   normalizeFixtureInstance,
@@ -20,6 +21,11 @@ import {
   parseOflFixture,
   parseQxfFixture,
   migrateLegacyConfig,
+  snapStageCoords,
+  mirrorFixtureLR,
+  autoPatchRig,
+  alignFixturesY,
+  distributeFixturesX,
 } from './fixture-library.js';
 
 const engine = new ShowEngine();
@@ -35,6 +41,13 @@ let lastWsFrameSent = 0;
 let lastDmxSent = 0;
 let latestFrame = null;
 let selectedFixtureId = null;
+let appMode = 'live'; // 'live' | 'editor'
+let editorTab = 'library'; // 'library' | 'inspector' | 'patch'
+let explorerCategory = 'all';
+let explorerQuery = '';
+let draggingProfileId = null;
+const rigUndoStack = [];
+const MAX_UNDO = 30;
 
 // ---------------------------------------------------------------------------
 // Toast Helper
@@ -59,8 +72,11 @@ function syncLanguageUI() {
   applyI18n();
   if (appConfig) {
     renderColorMixer();
+    renderFixtureExplorer();
     renderUnifiedDmxList();
+    renderFixtureInspector();
     if (latestHwStatus) updateHwStatusUI(latestHwStatus);
+    syncShowRunUI();
   }
 }
 langToggleBtn.addEventListener('click', () => {
@@ -71,17 +87,76 @@ langToggleBtn.addEventListener('click', () => {
 syncLanguageUI();
 
 // ---------------------------------------------------------------------------
+// Primary Top-Level Navigation (LIVE | SHOW | EDITOR) & Editor Tabs
+// ---------------------------------------------------------------------------
+const workspaceEl = document.getElementById('workspace');
+const modeNavBtns = document.querySelectorAll('.mode-nav-btn');
+const edTabBtns = document.querySelectorAll('.ed-tab-btn');
+const edTabPanes = document.querySelectorAll('.ed-tab-pane');
+
+function setEditorTab(tab) {
+  editorTab = (tab === 'inspector' || tab === 'patch') ? tab : 'library';
+  edTabBtns.forEach(b => b.setAttribute('aria-selected', b.dataset.edtab === editorTab ? 'true' : 'false'));
+  edTabPanes.forEach(p => p.classList.toggle('active', p.id === `edtab-${editorTab}`));
+}
+
+edTabBtns.forEach(btn => {
+  btn.addEventListener('click', () => setEditorTab(btn.dataset.edtab));
+});
+
+function setAppMode(nextMode) {
+  appMode = nextMode === 'editor' ? 'editor' : 'live';
+  workspaceEl.dataset.mode = appMode;
+  document.body.dataset.mode = appMode;
+  modeNavBtns.forEach(btn => {
+    const active = btn.dataset.mode === appMode;
+    if (active) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+  renderer.editMode = appMode === 'editor';
+  if (appMode !== 'editor') {
+    dmxEngine.clearTestPose();
+    renderer.dropPreview = null;
+  } else {
+    renderFixtureExplorer();
+    renderUnifiedDmxList();
+    renderFixtureInspector();
+    updateEditorToolbarState();
+  }
+}
+
+modeNavBtns.forEach(btn => {
+  btn.addEventListener('click', () => setAppMode(btn.dataset.mode));
+});
+
+document.getElementById('openEditorFromSetupBtn').addEventListener('click', () => setAppMode('editor'));
+document.getElementById('openEditorFromDmxBtn').addEventListener('click', () => { setAppMode('editor'); setEditorTab('patch'); });
+document.getElementById('inspEmptyGoLibraryBtn').addEventListener('click', () => setEditorTab('library'));
+
+// ---------------------------------------------------------------------------
 // Native Dialog Setup & Light-Dismiss Fallback (modern-web-guidance: dialog)
 // ---------------------------------------------------------------------------
 const guideDialog = document.getElementById('setupGuideDialog');
 const builderDialog = document.getElementById('fixtureBuilderDialog');
 
-document.getElementById('openGuideBtn').addEventListener('click', () => guideDialog.showModal());
-document.getElementById('openBuilderBtn').addEventListener('click', () => {
+function openFixtureBuilder(tab = 'custom', preloadProfile = null) {
+  populateBuilderSources();
+  if (preloadProfile) {
+    loadProfileIntoBuilder(preloadProfile);
+  }
+  const showImport = tab === 'import';
+  bldTabCustom.classList.toggle('btn-active', !showImport);
+  bldTabImport.classList.toggle('btn-active', showImport);
+  bldPaneCustom.hidden = showImport;
+  bldPaneImport.hidden = !showImport;
   renderBuilderChannels();
   renderCustomProfilesList();
   builderDialog.showModal();
-});
+}
+
+document.getElementById('openGuideBtn').addEventListener('click', () => guideDialog.showModal());
+document.getElementById('openBuilderBtn').addEventListener('click', () => openFixtureBuilder('custom'));
+document.getElementById('openImportBtn').addEventListener('click', () => openFixtureBuilder('import'));
 
 for (const dlg of [guideDialog, builderDialog]) {
   dlg.addEventListener('close', () => { dlg.returnValue = ''; });
@@ -133,13 +208,13 @@ for (let i = 0; i < 32; i++) {
   dmxMiniBars.push(d);
 }
 
-const addFxTypeSelect = document.getElementById('addFxTypeSelect');
+const inspVisualType = document.getElementById('inspVisualType');
 const bldVisualType = document.getElementById('bldVisualType');
 FX_TYPES.forEach(ft => {
   const o1 = document.createElement('option');
   o1.value = ft.code;
-  o1.textContent = `Neu: ${ft.label}`;
-  addFxTypeSelect.appendChild(o1);
+  o1.textContent = ft.label;
+  inspVisualType.appendChild(o1);
 
   const o2 = document.createElement('option');
   o2.value = ft.code;
@@ -163,47 +238,64 @@ movePatternSelect.addEventListener('change', () => {
   persistShowConfig();
 });
 
+const idleModeSelect = document.getElementById('idleModeSelect');
+const idleColorSelect = document.getElementById('idleColorSelect');
+const idleColorRow = document.getElementById('idleColorRow');
+idleModeSelect.innerHTML = IDLE_MODES.map(m => `<option value="${m.id}">${m.label}</option>`).join('');
+idleColorSelect.innerHTML = IDLE_COLORS.map(c => `<option value="${c.id}">${c.label}</option>`).join('');
+function syncIdleColorRow() {
+  idleColorRow.style.display = (engine.settings.idleMode === 'static') ? 'flex' : 'none';
+}
+idleModeSelect.addEventListener('change', () => {
+  engine.settings.idleMode = idleModeSelect.value;
+  syncIdleColorRow();
+  persistShowConfig();
+});
+idleColorSelect.addEventListener('change', () => {
+  engine.settings.idleColor = idleColorSelect.value;
+  persistShowConfig();
+});
+
 function populateProfileSelects() {
-  const selects = [document.getElementById('newFxType'), document.getElementById('inspProfile')];
+  const sel = document.getElementById('inspProfile');
   const entries = Object.values(profileMap).sort((a, b) => {
-    if (Boolean(a.builtin) !== Boolean(b.builtin)) return a.builtin ? 1 : -1; // custom/imported first
+    if (Boolean(a.builtin) !== Boolean(b.builtin)) return a.builtin ? 1 : -1;
     return `${a.manufacturer} ${a.name}`.localeCompare(`${b.manufacturer} ${b.name}`);
   });
-  for (const sel of selects) {
-    const prev = sel.value;
-    sel.innerHTML = '';
-    const customGrp = document.createElement('optgroup');
-    customGrp.label = 'Eigene / Importierte Profile';
-    const stdGrp = document.createElement('optgroup');
-    stdGrp.label = 'Standard-Bibliothek';
-    for (const p of entries) {
-      const opt = document.createElement('option');
-      opt.value = p.id;
-      const chN = profileChannelCount(p);
-      opt.textContent = `${p.manufacturer ? p.manufacturer + ' — ' : ''}${p.name} (${chN}ch)`;
-      if (p.builtin) stdGrp.appendChild(opt);
-      else customGrp.appendChild(opt);
-    }
-    if (customGrp.children.length) sel.appendChild(customGrp);
-    if (stdGrp.children.length) sel.appendChild(stdGrp);
-    if (prev && profileMap[prev]) sel.value = prev;
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const customGrp = document.createElement('optgroup');
+  customGrp.label = 'Eigene / Importierte Profile';
+  const stdGrp = document.createElement('optgroup');
+  stdGrp.label = 'Standard-Bibliothek';
+  for (const p of entries) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    const chN = profileChannelCount(p);
+    opt.textContent = `${p.manufacturer ? p.manufacturer + ' — ' : ''}${p.name} (${chN}ch)`;
+    if (p.builtin) stdGrp.appendChild(opt);
+    else customGrp.appendChild(opt);
   }
+  if (customGrp.children.length) sel.appendChild(customGrp);
+  if (stdGrp.children.length) sel.appendChild(stdGrp);
+  if (prev && profileMap[prev]) sel.value = prev;
+  renderFixtureExplorer();
 }
 
 // ---------------------------------------------------------------------------
 // Live 1-3 Color Mixer & Quick Palettes
 // ---------------------------------------------------------------------------
 const QUICK_COLORS = [
-  { name: 'Rot',     hex: '#ff1212' },
-  { name: 'Orange',  hex: '#ff5e00' },
+  { name: 'Rot',     hex: '#ff0000' },
+  { name: 'Orange',  hex: '#ff5500' },
   { name: 'Gold',    hex: '#ffaa00' },
   { name: 'Gelb',    hex: '#ffe600' },
   { name: 'Lime',    hex: '#7bff00' },
-  { name: 'Grün',    hex: '#00e655' },
+  { name: 'Grün',    hex: '#00ff00' },
   { name: 'Mint',    hex: '#00ffd0' },
-  { name: 'Cyan',    hex: '#00b8ff' },
-  { name: 'Blau',    hex: '#1c45ff' },
-  { name: 'Violett', hex: '#8400ff' },
+  { name: 'Cyan',    hex: '#00c8ff' },
+  { name: 'Blau',    hex: '#0000ff' },
+  { name: 'Violett', hex: '#8800ff' },
   { name: 'Magenta', hex: '#ff0099' },
   { name: 'Weiß',    hex: '#ffffff' },
 ];
@@ -431,34 +523,73 @@ const BUILTIN_PRESETS = [
 ];
 
 function rebuildRigPresetOptions() {
-  const sel = document.getElementById('rigPresetSelect');
-  sel.innerHTML = '';
+  const selects = [document.getElementById('rigPresetSelect'), document.getElementById('edRigPresetSelect')];
   const savedNames = Object.keys(appConfig?.savedRigs || {});
-  if (savedNames.length) {
-    const grp = document.createElement('optgroup');
-    grp.label = 'Gespeicherte Rigs';
-    savedNames.forEach(n => {
+  for (const sel of selects) {
+    if (!sel) continue;
+    sel.innerHTML = '';
+    if (savedNames.length) {
+      const grp = document.createElement('optgroup');
+      grp.label = 'Gespeicherte Rigs';
+      savedNames.forEach(n => {
+        const opt = document.createElement('option');
+        opt.value = `saved:${n}`;
+        opt.textContent = n;
+        grp.appendChild(opt);
+      });
+      sel.appendChild(grp);
+    }
+    const stdGrp = document.createElement('optgroup');
+    stdGrp.label = 'Standard-Presets';
+    BUILTIN_PRESETS.forEach(([val, label]) => {
       const opt = document.createElement('option');
-      opt.value = `saved:${n}`;
-      opt.textContent = n;
-      grp.appendChild(opt);
+      opt.value = val;
+      opt.textContent = label;
+      stdGrp.appendChild(opt);
     });
-    sel.appendChild(grp);
+    sel.appendChild(stdGrp);
   }
-  const stdGrp = document.createElement('optgroup');
-  stdGrp.label = 'Standard-Presets';
-  BUILTIN_PRESETS.forEach(([val, label]) => {
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = label;
-    stdGrp.appendChild(opt);
-  });
-  sel.appendChild(stdGrp);
+}
+
+function syncRigPresetValue(val) {
+  const s1 = document.getElementById('rigPresetSelect');
+  const s2 = document.getElementById('edRigPresetSelect');
+  if (s1) s1.value = val;
+  if (s2) s2.value = val;
+  updateDeleteRigBtn();
 }
 
 function updateDeleteRigBtn() {
   const val = document.getElementById('rigPresetSelect').value;
-  document.getElementById('deleteRigBtn').hidden = !val.startsWith('saved:');
+  const isSaved = val.startsWith('saved:');
+  document.getElementById('deleteRigBtn').hidden = !isSaved;
+  const edDel = document.getElementById('edDeleteRigBtn');
+  if (edDel) edDel.hidden = !isSaved;
+}
+
+function pushRigUndo() {
+  rigUndoStack.push(JSON.stringify(cleanRigSnapshot()));
+  if (rigUndoStack.length > MAX_UNDO) rigUndoStack.shift();
+  updateEditorToolbarState();
+}
+
+function undoRigChange() {
+  if (!rigUndoStack.length) return;
+  const prev = JSON.parse(rigUndoStack.pop());
+  engine.fixtures = prev.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
+  engine.act.fill(1);
+  if (selectedFixtureId && !engine.fixtures.some(f => f.id === selectedFixtureId)) {
+    selectedFixtureId = null;
+    renderer.selectedIdx = -1;
+  } else {
+    renderer.selectedIdx = engine.fixtures.findIndex(f => f.id === selectedFixtureId);
+  }
+  persistRig(true);
+  sendRigUpdate();
+  renderFixtureInspector();
+  renderUnifiedDmxList();
+  updateEditorToolbarState();
+  showToast(t('ed.toast_undone'));
 }
 
 function cleanRigSnapshot() {
@@ -539,13 +670,17 @@ async function loadConfig() {
   }
   if (appConfig.logoUrl) renderer.setLogo(appConfig.logoUrl);
 
-  document.getElementById('rigPresetSelect').value = presetVal;
-  updateDeleteRigBtn();
+  syncRigPresetValue(presetVal);
   backdropPatternSelect.value = String(engine.settings.backdropPattern ?? -1);
   movePatternSelect.value = String(engine.settings.movePattern ?? -1);
+  idleModeSelect.value = engine.settings.idleMode || 'chill';
+  idleColorSelect.value = engine.settings.idleColor || 'auto';
+  syncIdleColorRow();
   syncSlider('slIntensity', 'outIntensity', Math.round((engine.settings.intensity ?? 1) * 100));
   syncSlider('slHaze', 'outHaze', Math.round((engine.settings.haze ?? 0.65) * 100));
   syncSlider('slStrobeAmt', 'outStrobeAmt', Math.round((engine.settings.strobeAmt ?? 0.55) * 100));
+  syncSlider('slMoveSpeed', 'outMoveSpeed', Math.round((engine.settings.moveSpeed ?? 0.6) * 100));
+  syncSlider('slMoveSize', 'outMoveSize', Math.round((engine.settings.moveSize ?? 0.6) * 100));
   syncSlider('slSens', 'outSens', Math.round((engine.settings.sensitivity ?? 0.55) * 100));
   syncSlider('slReflect', 'outReflect', Math.round((engine.settings.reflect ?? 0.6) * 100));
 
@@ -584,75 +719,436 @@ async function loadConfig() {
 }
 
 // ---------------------------------------------------------------------------
-// Unified Rig & DMX Patch List + Fixture Inspector + Collision Banner
+// Fixture Explorer (Search, Filter, Drag-to-Stage, Add & Edit/Clone)
+// ---------------------------------------------------------------------------
+function formatChannelSummary(profile) {
+  const chs = Array.isArray(profile?.channels) ? profile.channels : [];
+  const short = {
+    dimmer: 'Dim', dimmer_fine: 'DimF', r: 'R', g: 'G', b: 'B', w: 'W',
+    amber: 'Amb', uv: 'UV', pan: 'Pan', pan_fine: 'PanF', tilt: 'Tilt', tilt_fine: 'TiltF',
+    speed: 'Spd', zoom: 'Zoom', strobe: 'Strb', color_wheel: 'ColW', gobo: 'Gobo',
+    halogen_dim: 'Hal1', halogen_dim_2: 'Hal2', seg_r: 'SegR', seg_g: 'SegG', seg_b: 'SegB', seg_w: 'SegW',
+    laser_mode: 'LasM', laser_pattern: 'LasP', fog: 'Fog', fixed: 'Fix',
+  };
+  return chs.slice(0, 8).map(c => short[c.role] || c.role).join(' · ') + (chs.length > 8 ? ` (+${chs.length - 8})` : '');
+}
+
+function addFixtureFromProfile(profileId, dropX = null, dropY = null) {
+  const prof = profileMap[profileId];
+  if (!prof) return null;
+  pushRigUndo();
+  const vt = Number.isFinite(prof.visualType) ? prof.visualType : 1;
+  const chCount = profileChannelCount(prof);
+  const nextAddr = findNextFreeAddress(engine.fixtures, profileMap, chCount, 0);
+  const baseName = String(prof.name || 'Fixture').split('(')[0].trim();
+  const countSame = engine.fixtures.filter(f => f.profileId === profileId).length;
+  const defaultX = 0.20 + ((engine.fixtures.length * 0.12) % 0.62);
+  const defaultY = (vt === 0 || vt === 9) ? 0.66 : 0.14;
+  const pos = (dropX !== null && dropY !== null)
+    ? snapStageCoords(dropX, dropY, renderer.showGrid)
+    : snapStageCoords(defaultX, defaultY, renderer.showGrid);
+
+  const newFx = normalizeFixtureInstance({
+    id: `fx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    name: `${baseName} ${countSame + 1}`,
+    t: vt,
+    x: pos.x,
+    y: pos.y,
+    a: pos.y > 0.55 ? 270 : 90,
+    profileId: prof.id,
+    dmxEnabled: true,
+    universe: 0,
+    addr: nextAddr,
+    group: prof.category || 'wash',
+    colorRole: 'auto',
+  }, engine.fixtures.length, profileMap);
+
+  engine.fixtures.push(newFx);
+  engine.act.fill(1);
+  persistRig(true);
+  sendRigUpdate();
+  selectFixtureById(newFx.id);
+  showToast(`${newFx.name} → DMX ${nextAddr}–${Math.min(512, nextAddr + chCount - 1)}`);
+  return newFx;
+}
+
+function renderFixtureExplorer() {
+  const listEl = document.getElementById('explorerList');
+  const countEl = document.getElementById('explorerCount');
+  if (!listEl) return;
+
+  const q = explorerQuery.trim().toLowerCase();
+  const all = Object.values(profileMap).sort((a, b) => {
+    if (Boolean(a.builtin) !== Boolean(b.builtin)) return a.builtin ? 1 : -1;
+    return `${a.manufacturer || ''} ${a.name || ''}`.localeCompare(`${b.manufacturer || ''} ${b.name || ''}`);
+  });
+
+  const filtered = all.filter(p => {
+    if (explorerCategory === 'custom' && p.builtin) return false;
+    if (explorerCategory !== 'all' && explorerCategory !== 'custom' && (p.category || 'wash') !== explorerCategory) {
+      return false;
+    }
+    if (!q) return true;
+    const chCount = profileChannelCount(p);
+    const hay = `${p.manufacturer || ''} ${p.name || ''} ${p.category || ''} ${chCount}ch ${formatChannelSummary(p)}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (countEl) countEl.textContent = `${filtered.length} / ${all.length}`;
+  listEl.innerHTML = '';
+
+  if (!filtered.length) {
+    const empty = document.createElement('div');
+    empty.className = 'muted-copy';
+    empty.style.padding = '10px 4px';
+    empty.textContent = t('ed.explorer_empty');
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const prof of filtered) {
+    const chN = profileChannelCount(prof);
+    const card = document.createElement('div');
+    card.className = 'explorer-item';
+    card.draggable = true;
+    card.title = formatChannelSummary(prof);
+
+    card.addEventListener('dragstart', (e) => {
+      draggingProfileId = prof.id;
+      e.dataTransfer.setData('text/plain', prof.id);
+      e.dataTransfer.effectAllowed = 'copy';
+    });
+    card.addEventListener('dragend', () => {
+      draggingProfileId = null;
+      renderer.dropPreview = null;
+      document.getElementById('stageDropZone').classList.remove('drop-active');
+    });
+
+    const info = document.createElement('div');
+    info.className = 'explorer-item-info';
+    const name = document.createElement('div');
+    name.className = 'explorer-item-name';
+    name.textContent = String(prof.name || '').replace(/\s*\([^)]*\)\s*$/, '').trim() || prof.name;
+    const meta = document.createElement('div');
+    meta.className = 'explorer-item-meta';
+    meta.textContent = `${prof.manufacturer || 'Generic'} · ${chN} ch${prof.builtin ? '' : ' · Custom'}`;
+    info.append(name, meta);
+
+    const acts = document.createElement('div');
+    acts.className = 'explorer-item-actions';
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'btn-sm';
+    addBtn.textContent = t('ed.add_to_stage');
+    addBtn.addEventListener('click', () => addFixtureFromProfile(prof.id));
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn-sm';
+    editBtn.textContent = '✎';
+    editBtn.title = t('ed.edit_clone_profile');
+    editBtn.setAttribute('aria-label', `${prof.name} ${t('ed.edit_clone_profile')}`);
+    editBtn.addEventListener('click', () => openFixtureBuilder('custom', prof));
+
+    acts.append(addBtn, editBtn);
+    card.append(info, acts);
+    listEl.appendChild(card);
+  }
+}
+
+document.getElementById('explorerSearch').addEventListener('input', (e) => {
+  explorerQuery = e.target.value || '';
+  renderFixtureExplorer();
+});
+
+document.getElementById('explorerCats').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-cat]');
+  if (!btn) return;
+  explorerCategory = btn.dataset.cat;
+  document.querySelectorAll('#explorerCats .cat-chip').forEach(c => {
+    c.classList.toggle('active', c === btn);
+  });
+  renderFixtureExplorer();
+});
+
+// ---------------------------------------------------------------------------
+// Unified Rig & DMX Universe Map + Complete Fixture Inspector
 // ---------------------------------------------------------------------------
 function getSelectedFixture() {
   if (!selectedFixtureId) return null;
   return engine.fixtures.find(f => f.id === selectedFixtureId) || null;
 }
 
-function selectFixtureById(id) {
+function selectFixtureById(id, focusInspector = true) {
   selectedFixtureId = id;
   const idx = engine.fixtures.findIndex(f => f.id === id);
   renderer.selectedIdx = idx;
+  if (!id) dmxEngine.clearTestPose();
+  else if (focusInspector && appMode === 'editor') setEditorTab('inspector');
   renderFixtureInspector();
   renderUnifiedDmxList();
+  updateEditorToolbarState();
+}
+
+function renderRigStatsBox() {
+  const box = document.getElementById('rigStatsBox');
+  if (!box) return;
+  const total = engine.fixtures.length;
+  const dmxOn = engine.fixtures.filter(f => f.dmxEnabled).length;
+  let usedCh = 0;
+  for (const fx of engine.fixtures) {
+    if (fx.dmxEnabled) usedCh += profileChannelCount(profileMap[fx.profileId]);
+  }
+  const cols = detectDmxCollisions(engine.fixtures, profileMap).length;
+  box.innerHTML = `
+    <div class="rig-stat-tile"><span class="rig-stat-val">${total}</span><span class="rig-stat-lbl">${t('ed.stat_fixtures')}</span></div>
+    <div class="rig-stat-tile"><span class="rig-stat-val">${dmxOn}</span><span class="rig-stat-lbl">${t('ed.stat_dmx_on')}</span></div>
+    <div class="rig-stat-tile"><span class="rig-stat-val">${usedCh} / 512</span><span class="rig-stat-lbl">${t('ed.stat_channels')}</span></div>
+    <div class="rig-stat-tile"><span class="rig-stat-val" style="color:${cols ? 'var(--danger)' : 'var(--ok)'}">${cols}</span><span class="rig-stat-lbl">${t('ed.stat_collisions')}</span></div>
+  `;
+}
+
+function renderInspectorChannelChips(fx) {
+  const box = document.getElementById('inspChannelMap');
+  const badge = document.getElementById('inspAddrRangeBadge');
+  if (!box || !fx) return;
+  const prof = profileMap[fx.profileId];
+  const chs = Array.isArray(prof?.channels) ? prof.channels : [];
+  const start = Math.max(1, Math.min(512, Number(fx.addr) || 1));
+  const end = Math.min(512, start + Math.max(1, chs.length) - 1);
+  badge.textContent = fx.dmxEnabled ? `Ch ${start}–${end} (${chs.length}ch)` : t('dmx.visual_only');
+
+  box.innerHTML = '';
+  chs.forEach((ch, idx) => {
+    const absCh = start + idx;
+    if (absCh > 512) return;
+    const row = document.createElement('div');
+    row.className = 'insp-ch-row';
+    const roleLabel = CHANNEL_ROLES.find(r => r.id === ch.role)?.label || ch.role;
+    const extra = ch.segment !== undefined ? ` #${ch.segment + 1}` : (ch.role === 'fixed' ? ` = ${ch.value ?? 0}` : '');
+    row.innerHTML = `<strong>Ch ${absCh}</strong><span>${roleLabel}${extra}</span><span class="insp-ch-val" data-dmx-idx="${absCh - 1}">0</span>`;
+    box.appendChild(row);
+  });
 }
 
 function renderFixtureInspector() {
   const box = document.getElementById('fixtureInspector');
+  const empty = document.getElementById('fixtureInspectorEmpty');
   const fx = getSelectedFixture();
+  renderRigStatsBox();
   if (!fx) {
     box.hidden = true;
+    if (empty) empty.hidden = false;
     return;
   }
   box.hidden = false;
-  document.getElementById('inspHeaderTitle').textContent = `Inspector: ${fx.name}`;
+  if (empty) empty.hidden = true;
+
+  document.getElementById('inspHeaderTitle').textContent = fx.name;
   document.getElementById('inspName').value = fx.name;
   document.getElementById('inspProfile').value = profileMap[fx.profileId] ? fx.profileId : Object.keys(profileMap)[0];
+  document.getElementById('inspVisualType').value = String(fx.t ?? 0);
+  document.getElementById('inspGroup').value = fx.group || 'wash';
+  document.getElementById('inspDmxEn').checked = Boolean(fx.dmxEnabled);
+  document.getElementById('inspUniverse').value = fx.universe || 0;
   document.getElementById('inspAddr').value = fx.addr || 1;
+  document.getElementById('inspPosX').value = (fx.x * 100).toFixed(1);
+  document.getElementById('inspPosY').value = (fx.y * 100).toFixed(1);
+  const ang = Math.round(((fx.a ?? 90) % 360 + 360) % 360);
+  document.getElementById('inspAngleRange').value = ang;
+  document.getElementById('inspAngleNum').value = ang;
   document.getElementById('inspColorRole').value = fx.colorRole || 'auto';
-  document.getElementById('inspPanMin').value = fx.panRange?.[0] ?? 0;
-  document.getElementById('inspPanMax').value = fx.panRange?.[1] ?? 100;
+  const pMin = fx.panRange?.[0] ?? 0;
+  const pMax = fx.panRange?.[1] ?? 100;
+  const pHome = Math.round((pMin + pMax) * 0.5);
+  const pSpan = Math.max(5, Math.round((pMax - pMin) * 0.5));
+  document.getElementById('inspPanHome').value = pHome;
+  document.getElementById('outPanHome').textContent = `${pHome}%`;
+  document.getElementById('inspPanSpan').value = pSpan;
+  document.getElementById('outPanSpan').textContent = `±${pSpan}%`;
+  document.getElementById('inspPanMin').value = pMin;
+  document.getElementById('inspPanMax').value = pMax;
   document.getElementById('inspTiltMin').value = fx.tiltRange?.[0] ?? 0;
   document.getElementById('inspTiltMax').value = fx.tiltRange?.[1] ?? 100;
   document.getElementById('inspDimLimit').value = fx.dimLimit ?? 100;
-  document.getElementById('inspDmxEn').checked = Boolean(fx.dmxEnabled);
   document.getElementById('inspInvPan').checked = Boolean(fx.invertPan);
   document.getElementById('inspInvTilt').checked = Boolean(fx.invertTilt);
+  renderInspectorChannelChips(fx);
 }
 
-function updateSelectedFromInspector() {
+function updateSelectedFromInspector(sourceEl = null) {
   const fx = getSelectedFixture();
   if (!fx) return;
   fx.name = document.getElementById('inspName').value.trim() || fx.name;
+  const prevProfId = fx.profileId;
   fx.profileId = document.getElementById('inspProfile').value;
+  if (sourceEl && sourceEl.id === 'inspProfile' && fx.profileId !== prevProfId) {
+    const newProf = profileMap[fx.profileId];
+    if (newProf) {
+      if (Number.isFinite(newProf.visualType)) {
+        fx.t = newProf.visualType;
+        document.getElementById('inspVisualType').value = String(fx.t);
+      }
+      if (newProf.category) {
+        fx.group = newProf.category;
+        document.getElementById('inspGroup').value = fx.group;
+      }
+    }
+  } else {
+    fx.t = Number(document.getElementById('inspVisualType').value) || 0;
+    fx.group = document.getElementById('inspGroup').value;
+  }
+  fx.dmxEnabled = document.getElementById('inspDmxEn').checked;
+  fx.universe = Math.max(0, Math.min(15, Number(document.getElementById('inspUniverse').value) || 0));
   fx.addr = Math.max(1, Math.min(512, Number(document.getElementById('inspAddr').value) || 1));
+
+  const px = Math.max(2, Math.min(98, Number(document.getElementById('inspPosX').value) || (fx.x * 100)));
+  const py = Math.max(3, Math.min(92, Number(document.getElementById('inspPosY').value) || (fx.y * 100)));
+  fx.x = Number((px / 100).toFixed(4));
+  fx.y = Number((py / 100).toFixed(4));
+
+  const angSrc = sourceEl && sourceEl.id === 'inspAngleNum'
+    ? Number(document.getElementById('inspAngleNum').value)
+    : Number(document.getElementById('inspAngleRange').value);
+  const cleanAng = ((Math.round(angSrc) || 0) % 360 + 360) % 360;
+  fx.a = cleanAng;
+  document.getElementById('inspAngleRange').value = cleanAng;
+  document.getElementById('inspAngleNum').value = cleanAng;
+
   fx.colorRole = document.getElementById('inspColorRole').value;
-  const pMin = Math.max(0, Math.min(100, Number(document.getElementById('inspPanMin').value) || 0));
-  const pMax = Math.max(pMin, Math.min(100, Number(document.getElementById('inspPanMax').value) ?? 100));
+
+  let pMin, pMax;
+  if (sourceEl && (sourceEl.id === 'inspPanHome' || sourceEl.id === 'inspPanSpan')) {
+    const home = Math.max(5, Math.min(95, Number(document.getElementById('inspPanHome').value) || 50));
+    const span = Math.max(5, Math.min(50, Number(document.getElementById('inspPanSpan').value) || 20));
+    pMin = Math.max(0, Math.round(home - span));
+    pMax = Math.min(100, Math.round(home + span));
+    document.getElementById('inspPanMin').value = pMin;
+    document.getElementById('inspPanMax').value = pMax;
+    document.getElementById('outPanHome').textContent = `${home}%`;
+    document.getElementById('outPanSpan').textContent = `±${span}%`;
+  } else {
+    pMin = Math.max(0, Math.min(100, Number(document.getElementById('inspPanMin').value) || 0));
+    pMax = Math.max(pMin, Math.min(100, Number(document.getElementById('inspPanMax').value) ?? 100));
+    const home = Math.round((pMin + pMax) * 0.5);
+    const span = Math.max(5, Math.round((pMax - pMin) * 0.5));
+    document.getElementById('inspPanHome').value = home;
+    document.getElementById('outPanHome').textContent = `${home}%`;
+    document.getElementById('inspPanSpan').value = span;
+    document.getElementById('outPanSpan').textContent = `±${span}%`;
+  }
+
   const tMin = Math.max(0, Math.min(100, Number(document.getElementById('inspTiltMin').value) || 0));
   const tMax = Math.max(tMin, Math.min(100, Number(document.getElementById('inspTiltMax').value) ?? 100));
   fx.panRange = [pMin, pMax];
   fx.tiltRange = [tMin, tMax];
   fx.dimLimit = Math.max(10, Math.min(100, Number(document.getElementById('inspDimLimit').value) || 100));
-  fx.dmxEnabled = document.getElementById('inspDmxEn').checked;
   fx.invertPan = document.getElementById('inspInvPan').checked;
   fx.invertTilt = document.getElementById('inspInvTilt').checked;
-  document.getElementById('inspHeaderTitle').textContent = `Inspector: ${fx.name}`;
+
+  document.getElementById('inspHeaderTitle').textContent = fx.name;
+  renderInspectorChannelChips(fx);
   persistRig(false);
   sendRigUpdate();
   renderUnifiedDmxList();
 }
 
-for (const id of ['inspName', 'inspProfile', 'inspAddr', 'inspColorRole', 'inspPanMin', 'inspPanMax', 'inspTiltMin', 'inspTiltMax', 'inspDimLimit', 'inspDmxEn', 'inspInvPan', 'inspInvTilt']) {
+for (const id of [
+  'inspName', 'inspProfile', 'inspVisualType', 'inspGroup', 'inspDmxEn', 'inspUniverse',
+  'inspAddr', 'inspPosX', 'inspPosY', 'inspAngleRange', 'inspAngleNum',
+  'inspColorRole', 'inspPanHome', 'inspPanSpan', 'inspPanMin', 'inspPanMax', 'inspTiltMin', 'inspTiltMax',
+  'inspDimLimit', 'inspInvPan', 'inspInvTilt',
+]) {
   const el = document.getElementById(id);
-  el.addEventListener(el.type === 'text' || el.type === 'number' ? 'input' : 'change', updateSelectedFromInspector);
+  const evt = (el.type === 'text' || el.type === 'number' || el.type === 'range') ? 'input' : 'change';
+  el.addEventListener(evt, () => updateSelectedFromInspector(el));
 }
+
+document.querySelectorAll('[data-pan-home]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const fx = getSelectedFixture();
+    if (!fx) return;
+    pushRigUndo();
+    const home = Number(btn.dataset.panHome) || 50;
+    const span = Math.max(5, Math.min(35, Math.round(((fx.panRange?.[1] ?? 100) - (fx.panRange?.[0] ?? 0)) * 0.5) || 18));
+    document.getElementById('inspPanHome').value = home;
+    document.getElementById('inspPanSpan').value = span;
+    updateSelectedFromInspector(document.getElementById('inspPanHome'));
+    showToast(`Pan-Mitte auf ${home}% (±${span}%) gesetzt`);
+  });
+});
+
+const MOUNT_PRESETS = {
+  floor_front: { label: 'Stehend (Display vorn)',  panRange: [55, 79], tiltRange: [15, 50], invertPan: false, invertTilt: true,  a: 270 },
+  floor_back:  { label: 'Stehend (Display hinten)', panRange: [21, 45], tiltRange: [50, 85], invertPan: false, invertTilt: false, a: 270 },
+  hang_front:  { label: 'Hängend (Display vorn)',  panRange: [55, 79], tiltRange: [50, 85], invertPan: false, invertTilt: false, a: 90  },
+  hang_back:   { label: 'Hängend (Display hinten)', panRange: [21, 45], tiltRange: [15, 50], invertPan: false, invertTilt: true,  a: 90  },
+  full:        { label: 'Voller Bereich (0–100%)', panRange: [0, 100], tiltRange: [0, 100], invertPan: false, invertTilt: false },
+};
+
+document.getElementById('inspMountPreset').addEventListener('change', (e) => {
+  const key = e.target.value;
+  const fx = getSelectedFixture();
+  const preset = MOUNT_PRESETS[key];
+  if (!fx || !preset) return;
+  pushRigUndo();
+  fx.panRange = [...preset.panRange];
+  fx.tiltRange = [...preset.tiltRange];
+  fx.invertPan = preset.invertPan;
+  fx.invertTilt = preset.invertTilt;
+  if (preset.a !== undefined) fx.a = preset.a;
+  renderFixtureInspector();
+  persistRig(true);
+  sendRigUpdate();
+  e.target.value = '';
+  showToast(`Aufstellung gesetzt: ${preset.label} — klicke „Auf alle Heads anwenden“ für alle 4!`);
+});
+
+document.getElementById('inspApplyAllHeadsBtn').addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  pushRigUndo();
+  let count = 0;
+  for (const other of engine.fixtures) {
+    if (other.t === 0 || other.t === 9 || other.group === 'head') {
+      other.panRange = [...(fx.panRange || [0, 100])];
+      other.tiltRange = [...(fx.tiltRange || [0, 100])];
+      other.invertPan = Boolean(fx.invertPan);
+      other.invertTilt = Boolean(fx.invertTilt);
+      count++;
+    }
+  }
+  persistRig(true);
+  sendRigUpdate();
+  renderUnifiedDmxList();
+  showToast(`Pan/Tilt-Ausrichtung auf alle ${count} Moving Heads übernommen!`);
+});
+
+document.querySelectorAll('[data-quick-angle]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const fx = getSelectedFixture();
+    if (!fx) return;
+    pushRigUndo();
+    const ang = Number(btn.dataset.quickAngle) || 0;
+    fx.a = ang;
+    document.getElementById('inspAngleRange').value = ang;
+    document.getElementById('inspAngleNum').value = ang;
+    persistRig(true);
+    sendRigUpdate();
+  });
+});
+
+document.getElementById('inspEditProfileBtn').addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  const prof = fx ? profileMap[fx.profileId] : null;
+  openFixtureBuilder('custom', prof || null);
+});
 
 document.getElementById('inspAutoAddrBtn').addEventListener('click', () => {
   const fx = getSelectedFixture();
   if (!fx) return;
+  pushRigUndo();
   const chCount = profileChannelCount(profileMap[fx.profileId]);
   const others = engine.fixtures.filter(o => o.id !== fx.id);
   const next = findNextFreeAddress(others, profileMap, chCount, fx.universe || 0);
@@ -660,6 +1156,7 @@ document.getElementById('inspAutoAddrBtn').addEventListener('click', () => {
   fx.dmxEnabled = true;
   document.getElementById('inspAddr').value = next;
   document.getElementById('inspDmxEn').checked = true;
+  renderInspectorChannelChips(fx);
   persistRig(true);
   renderUnifiedDmxList();
   showToast(`Freie Adresse gefunden: DMX ${next}`);
@@ -672,143 +1169,262 @@ document.getElementById('inspLocateBtn').addEventListener('click', () => {
   showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
 });
 
-document.getElementById('inspCloseBtn').addEventListener('click', () => selectFixtureById(null));
-
-function renderUnifiedDmxList() {
-  const banner = document.getElementById('dmxCollisionBanner');
-  const collisions = detectDmxCollisions(engine.fixtures, profileMap);
-  if (collisions.length) {
-    banner.hidden = false;
-    banner.textContent = `DMX-Adresskollision: ` + collisions
-      .slice(0, 3)
-      .map(c => `${c.a.name} & ${c.b.name} (Ch ${c.from}–${c.to})`)
-      .join(' • ');
-  } else {
-    banner.hidden = true;
-  }
-
-  const box = document.getElementById('dmxPatchList');
-  box.innerHTML = '';
-
-  engine.fixtures.forEach((fx, idx) => {
-    const prof = profileMap[fx.profileId] || { name: fx.profileId || 'Unbekannt', channels: [{}] };
-    const chCount = profileChannelCount(prof);
-    const endAddr = Math.min(512, (fx.addr || 1) + chCount - 1);
-
-    const el = document.createElement('div');
-    el.className = 'dmx-item'
-      + (fx.id === selectedFixtureId ? ' selected' : '')
-      + (!fx.dmxEnabled ? ' visual-only' : '');
-
-    const chk = document.createElement('input');
-    chk.type = 'checkbox';
-    chk.checked = Boolean(fx.dmxEnabled);
-    chk.title = 'DMX-Ausgabe aktivieren/deaktivieren';
-    chk.addEventListener('click', (e) => e.stopPropagation());
-    chk.addEventListener('change', () => {
-      fx.dmxEnabled = chk.checked;
-      persistRig(true);
-      renderFixtureInspector();
-      renderUnifiedDmxList();
-    });
-
-    const info = document.createElement('div');
-    const title = document.createElement('strong');
-    title.textContent = fx.name;
-    const meta = document.createElement('div');
-    meta.className = 'dmx-meta';
-    const flags = [
-      fx.dmxEnabled ? `DMX ${fx.addr}–${endAddr}` : t('dmx.visual_only'),
-      prof.name,
-      fx.invertPan ? 'InvP' : '',
-      fx.invertTilt ? 'InvT' : '',
-      fx.colorRole && fx.colorRole !== 'auto' ? `Farbe ${fx.colorRole}` : '',
-    ].filter(Boolean).join(' • ');
-    meta.textContent = flags;
-    info.append(title, meta);
-
-    const testBtn = document.createElement('button');
-    testBtn.type = 'button';
-    testBtn.className = 'btn-sm';
-    testBtn.textContent = 'Test';
-    testBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      dmxEngine.locateFixture(fx.id, 2000);
-      showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'btn-sm';
-    delBtn.textContent = '×';
-    delBtn.title = 'Fixture von Bühne & DMX entfernen';
-    delBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      engine.fixtures.splice(idx, 1);
-      if (selectedFixtureId === fx.id) selectedFixtureId = null;
-      persistRig(true);
-      sendRigUpdate();
-      renderFixtureInspector();
-      renderUnifiedDmxList();
-    });
-
-    el.addEventListener('click', () => selectFixtureById(fx.id));
-    el.append(chk, info, testBtn, delBtn);
-    box.appendChild(el);
-  });
-
-  // Update suggested next free address for "+ Fixture"
-  const selProf = profileMap[document.getElementById('newFxType').value];
-  const nextFree = findNextFreeAddress(engine.fixtures, profileMap, profileChannelCount(selProf), 0);
-  document.getElementById('newFxAddr').value = nextFree;
-}
-
-document.getElementById('addDmxFxBtn').addEventListener('click', () => {
-  const profileId = document.getElementById('newFxType').value;
-  const prof = profileMap[profileId] || { visualType: 1, category: 'wash', channels: [{}] };
-  const addr = Math.max(1, Math.min(512, Number(document.getElementById('newFxAddr').value) || 1));
-  const name = document.getElementById('newFxName').value.trim() || `${prof.name?.split('(')[0]?.trim() || 'Fixture'} ${engine.fixtures.length + 1}`;
-  const group = document.getElementById('newFxGroup').value;
-  const colorRole = document.getElementById('newFxRole').value;
-  const vt = Number.isFinite(prof.visualType) ? prof.visualType : 1;
-
-  const newFx = normalizeFixtureInstance({
-    id: 'fx_' + Date.now(),
-    name,
-    t: vt,
-    x: 0.2 + ((engine.fixtures.length * 0.13) % 0.6),
-    y: vt === 0 ? 0.68 : 0.14,
-    a: vt === 0 ? 270 : 90,
-    profileId,
-    dmxEnabled: true,
-    addr,
-    group,
-    colorRole,
-  }, engine.fixtures.length, profileMap);
-
-  engine.fixtures.push(newFx);
-  engine.act.fill(1);
-  document.getElementById('newFxName').value = '';
-  persistRig(true);
-  sendRigUpdate();
-  selectFixtureById(newFx.id);
-  showToast(`${name} auf Bühne & DMX ${addr} hinzugefügt`);
+// Live Pan/Tilt Limit Pose Tester
+document.getElementById('inspPoseMin').addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  dmxEngine.setTestPose(fx.id, 0, 0, 8000);
+  showToast(`Limit-Test MIN (Pan ${fx.panRange[0]}%, Tilt ${fx.tiltRange[0]}%)`);
+});
+document.getElementById('inspPoseMid').addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  dmxEngine.setTestPose(fx.id, 0.5, 0.5, 8000);
+  showToast(`Limit-Test MITTE auf ${fx.name}`);
+});
+document.getElementById('inspPoseMax').addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  dmxEngine.setTestPose(fx.id, 1, 1, 8000);
+  showToast(`Limit-Test MAX (Pan ${fx.panRange[1]}%, Tilt ${fx.tiltRange[1]}%)`);
+});
+document.getElementById('inspPoseOff').addEventListener('click', () => {
+  dmxEngine.clearTestPose();
+  showToast('Limit-Test beendet');
 });
 
-// Templates loader (loads unified preset rig)
-document.getElementById('loadDmxTemplateBtn').addEventListener('click', () => {
-  const key = document.getElementById('dmxTemplateSelect').value;
-  engine.loadRigPreset(key);
-  engine.settings.preset = key;
-  document.getElementById('rigPresetSelect').value = key;
-  updateDeleteRigBtn();
-  selectedFixtureId = null;
-  renderFixtureInspector();
+// Shared Rig Action Helpers (used by Toolbar & Inspector & Keyboard Shortcuts)
+function duplicateSelectedFixture() {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  pushRigUndo();
+  const chCount = profileChannelCount(profileMap[fx.profileId]);
+  const nextAddr = findNextFreeAddress(engine.fixtures, profileMap, chCount, fx.universe || 0);
+  const copy = normalizeFixtureInstance({
+    ...fx,
+    id: `fx_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    name: `${fx.name} (Kopie)`,
+    x: Math.min(0.95, fx.x + 0.06),
+    addr: fx.dmxEnabled ? nextAddr : fx.addr,
+    panRange: [...(fx.panRange || [0, 100])],
+    tiltRange: [...(fx.tiltRange || [0, 100])],
+  }, engine.fixtures.length, profileMap);
+  engine.fixtures.push(copy);
+  engine.act.fill(1);
   persistRig(true);
-  persistShowConfig();
   sendRigUpdate();
+  selectFixtureById(copy.id);
+  showToast(`Dupliziert: ${copy.name} (DMX ${copy.addr})`);
+}
+
+function mirrorSelectedFixture() {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  pushRigUndo();
+  const mirrored = mirrorFixtureLR(fx, engine.fixtures, profileMap);
+  engine.fixtures.push(mirrored);
+  engine.act.fill(1);
+  persistRig(true);
+  sendRigUpdate();
+  selectFixtureById(mirrored.id);
+  showToast(`Gespiegelt L↔R: ${mirrored.name} (DMX ${mirrored.addr})`);
+}
+
+function deleteSelectedFixture() {
+  const idx = engine.fixtures.findIndex(f => f.id === selectedFixtureId);
+  if (idx < 0) return;
+  pushRigUndo();
+  const removed = engine.fixtures.splice(idx, 1)[0];
+  selectedFixtureId = null;
+  renderer.selectedIdx = -1;
+  dmxEngine.clearTestPose();
+  persistRig(true);
+  sendRigUpdate();
+  renderFixtureInspector();
   renderUnifiedDmxList();
-  showToast(`Vorlage „${key}“ geladen (Bühne & DMX synchron)`);
+  updateEditorToolbarState();
+  showToast(`Entfernt: ${removed.name}`);
+}
+
+function renderUnifiedDmxList() {
+  const collisions = detectDmxCollisions(engine.fixtures, profileMap);
+  const collisionIds = new Set();
+  for (const c of collisions) {
+    collisionIds.add(c.a.id);
+    collisionIds.add(c.b.id);
+  }
+
+  // Sync metadata into StageRenderer overlay
+  renderer.collisionIds = collisionIds;
+  renderer.channelCounts = new Map();
+  let usedCh = 0;
+  let dmxOnCount = 0;
+  for (const fx of engine.fixtures) {
+    const cnt = profileChannelCount(profileMap[fx.profileId]);
+    renderer.channelCounts.set(fx.id, cnt);
+    if (fx.dmxEnabled) {
+      usedCh += cnt;
+      dmxOnCount++;
+    }
+  }
+
+  const statsEl = document.getElementById('dmxMapStats');
+  if (statsEl) statsEl.textContent = `${usedCh} / 512 ch`;
+  const tabPatchBtn = document.getElementById('edTabPatchBtn');
+  if (tabPatchBtn) {
+    tabPatchBtn.textContent = `${t('ed.tab_patch')} (${dmxOnCount})${collisions.length ? ' !' : ''}`;
+  }
+
+  const colMsg = collisions.length
+    ? `DMX-Adresskollision: ` + collisions
+      .slice(0, 3)
+      .map(c => `${c.a.name} & ${c.b.name} (Ch ${c.from}–${c.to})`)
+      .join(' • ')
+    : '';
+
+  for (const bannerId of ['dmxCollisionBanner', 'dmxCollisionBannerLive']) {
+    const b = document.getElementById(bannerId);
+    if (!b) continue;
+    b.hidden = !collisions.length;
+    b.textContent = colMsg;
+  }
+
+  renderRigStatsBox();
+  updateEditorToolbarState();
+
+  // Editor Patch List (with inline DMX address input)
+  const box = document.getElementById('dmxPatchList');
+  if (box) {
+    box.innerHTML = '';
+    engine.fixtures.forEach((fx, idx) => {
+      const prof = profileMap[fx.profileId] || { name: fx.profileId || 'Unbekannt', channels: [{}] };
+      const chCount = profileChannelCount(prof);
+      const endAddr = Math.min(512, (fx.addr || 1) + chCount - 1);
+
+      const el = document.createElement('div');
+      el.className = 'dmx-item editor-row'
+        + (fx.id === selectedFixtureId ? ' selected' : '')
+        + (!fx.dmxEnabled ? ' visual-only' : '');
+
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = Boolean(fx.dmxEnabled);
+      chk.title = 'DMX-Ausgabe aktivieren/deaktivieren';
+      chk.addEventListener('click', (e) => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        pushRigUndo();
+        fx.dmxEnabled = chk.checked;
+        persistRig(true);
+        renderFixtureInspector();
+        renderUnifiedDmxList();
+      });
+
+      const info = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = fx.name;
+      const meta = document.createElement('div');
+      meta.className = 'dmx-meta';
+      const flags = [
+        fx.dmxEnabled ? `Ch ${fx.addr}–${endAddr} (${chCount}ch)` : t('dmx.visual_only'),
+        prof.name,
+        fx.invertPan ? 'InvP' : '',
+        fx.invertTilt ? 'InvT' : '',
+      ].filter(Boolean).join(' • ');
+      meta.textContent = flags;
+      info.append(title, meta);
+
+      const addrInp = document.createElement('input');
+      addrInp.type = 'number';
+      addrInp.min = 1;
+      addrInp.max = 512;
+      addrInp.value = fx.addr || 1;
+      addrInp.className = 'dmx-item-addr-inp';
+      addrInp.title = 'DMX Startadresse (1–512)';
+      addrInp.addEventListener('click', (e) => e.stopPropagation());
+      addrInp.addEventListener('change', () => {
+        pushRigUndo();
+        fx.addr = Math.max(1, Math.min(512, Number(addrInp.value) || 1));
+        fx.dmxEnabled = true;
+        persistRig(true);
+        renderFixtureInspector();
+        renderUnifiedDmxList();
+      });
+
+      const testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'btn-sm';
+      testBtn.textContent = 'Test';
+      testBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dmxEngine.locateFixture(fx.id, 2000);
+        showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-sm';
+      delBtn.textContent = '×';
+      delBtn.title = 'Fixture von Bühne & DMX entfernen';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        pushRigUndo();
+        engine.fixtures.splice(idx, 1);
+        if (selectedFixtureId === fx.id) {
+          selectedFixtureId = null;
+          renderer.selectedIdx = -1;
+        }
+        persistRig(true);
+        sendRigUpdate();
+        renderFixtureInspector();
+        renderUnifiedDmxList();
+        updateEditorToolbarState();
+      });
+
+      el.addEventListener('click', () => selectFixtureById(fx.id, false));
+      el.addEventListener('dblclick', () => selectFixtureById(fx.id, true));
+      el.append(chk, info, addrInp, testBtn, delBtn);
+      box.appendChild(el);
+    });
+  }
+
+  // Compact Live DMX Tab Summary (read-only + quick Test & Jump to Editor)
+  const liveSum = document.getElementById('dmxLiveSummary');
+  if (liveSum) {
+    liveSum.innerHTML = '';
+    const activeDmx = engine.fixtures.filter(f => f.dmxEnabled);
+    if (!activeDmx.length) {
+      liveSum.innerHTML = `<span class="muted-copy">${t('dmx.no_active_fixtures')}</span>`;
+    } else {
+      for (const fx of activeDmx) {
+        const chCount = profileChannelCount(profileMap[fx.profileId]);
+        const endAddr = Math.min(512, (fx.addr || 1) + chCount - 1);
+        const row = document.createElement('div');
+        row.className = 'dmx-summary-row';
+        const left = document.createElement('span');
+        left.innerHTML = `<strong>${fx.name}</strong> <span class="dmx-meta">DMX ${fx.addr}–${endAddr}</span>`;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-sm';
+        btn.textContent = 'Test';
+        btn.addEventListener('click', () => {
+          dmxEngine.locateFixture(fx.id, 2000);
+          showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
+        });
+        row.append(left, btn);
+        liveSum.appendChild(row);
+      }
+    }
+  }
+}
+
+document.getElementById('autoPatchBtn').addEventListener('click', () => {
+  pushRigUndo();
+  const count = autoPatchRig(engine.fixtures, profileMap, 1);
+  persistRig(true);
+  sendRigUpdate();
+  renderFixtureInspector();
+  renderUnifiedDmxList();
+  showToast(`Auto-Patch abgeschlossen (${count} DMX-Fixtures lückenlos ab Kanal 1)`);
 });
 
 // ---------------------------------------------------------------------------
@@ -845,8 +1461,70 @@ bldTabImport.addEventListener('click', () => {
   bldPaneCustom.hidden = true;
 });
 
+function populateBuilderSources() {
+  const sel = document.getElementById('bldLoadSource');
+  if (!sel) return;
+  sel.innerHTML = '';
+
+  const tplGrp = document.createElement('optgroup');
+  tplGrp.label = 'Schnell-Vorlagen';
+  for (const tpl of BUILDER_TEMPLATES) {
+    const opt = document.createElement('option');
+    opt.value = `tpl:${tpl.id}`;
+    opt.textContent = `${tpl.name}`;
+    tplGrp.appendChild(opt);
+  }
+  sel.appendChild(tplGrp);
+
+  const profs = Object.values(profileMap).sort((a, b) => {
+    if (Boolean(a.builtin) !== Boolean(b.builtin)) return a.builtin ? 1 : -1;
+    return `${a.manufacturer || ''} ${a.name || ''}`.localeCompare(`${b.manufacturer || ''} ${b.name || ''}`);
+  });
+  const profGrp = document.createElement('optgroup');
+  profGrp.label = 'Bestehendes Profil klonen / bearbeiten';
+  for (const p of profs) {
+    const opt = document.createElement('option');
+    opt.value = `prof:${p.id}`;
+    opt.textContent = `${p.manufacturer ? p.manufacturer + ' — ' : ''}${p.name} (${profileChannelCount(p)}ch)`;
+    profGrp.appendChild(opt);
+  }
+  sel.appendChild(profGrp);
+}
+
+function loadProfileIntoBuilder(prof) {
+  if (!prof) return;
+  document.getElementById('bldManuf').value = prof.manufacturer && prof.manufacturer !== 'Template' ? prof.manufacturer : 'Custom';
+  const cleanName = String(prof.name || '').replace(/\s*\(\d+ch\)\s*$/i, '').trim();
+  document.getElementById('bldName').value = prof.builtin ? `${cleanName} Custom` : cleanName;
+  document.getElementById('bldCategory').value = prof.category || 'wash';
+  document.getElementById('bldVisualType').value = String(Number.isFinite(prof.visualType) ? prof.visualType : 1);
+  builderChannels = (Array.isArray(prof.channels) && prof.channels.length)
+    ? prof.channels.map(c => ({ ...c }))
+    : [{ role: 'dimmer' }];
+  renderBuilderChannels();
+}
+
+document.getElementById('bldLoadBtn').addEventListener('click', () => {
+  const val = document.getElementById('bldLoadSource').value;
+  if (val.startsWith('tpl:')) {
+    const tpl = BUILDER_TEMPLATES.find(t => t.id === val.slice(4));
+    if (tpl) {
+      loadProfileIntoBuilder(tpl);
+      showToast(`Vorlage geladen: ${tpl.name}`);
+    }
+  } else if (val.startsWith('prof:')) {
+    const prof = profileMap[val.slice(5)];
+    if (prof) {
+      loadProfileIntoBuilder(prof);
+      showToast(`Profil in Editor geladen: ${prof.name}`);
+    }
+  }
+});
+
 function renderBuilderChannels() {
   const list = document.getElementById('bldChannelsList');
+  const countBadge = document.getElementById('bldChCountBadge');
+  if (countBadge) countBadge.textContent = `${builderChannels.length} ch`;
   list.innerHTML = '';
   builderChannels.forEach((ch, idx) => {
     const row = document.createElement('div');
@@ -854,7 +1532,7 @@ function renderBuilderChannels() {
 
     const num = document.createElement('span');
     num.className = 'builder-ch-num';
-    num.textContent = `Ch ${idx + 1}`;
+    num.textContent = `Ch ${String(idx + 1).padStart(2, '0')}`;
 
     const roleSel = document.createElement('select');
     CHANNEL_ROLES.forEach(r => {
@@ -886,23 +1564,81 @@ function renderBuilderChannels() {
       extraInp.placeholder = '—';
     }
 
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'btn-sm';
+    upBtn.textContent = '↑';
+    upBtn.title = 'Kanal nach oben';
+    upBtn.disabled = idx === 0;
+    upBtn.addEventListener('click', () => {
+      if (idx <= 0) return;
+      [builderChannels[idx - 1], builderChannels[idx]] = [builderChannels[idx], builderChannels[idx - 1]];
+      renderBuilderChannels();
+    });
+
+    const dnBtn = document.createElement('button');
+    dnBtn.type = 'button';
+    dnBtn.className = 'btn-sm';
+    dnBtn.textContent = '↓';
+    dnBtn.title = 'Kanal nach unten';
+    dnBtn.disabled = idx === builderChannels.length - 1;
+    dnBtn.addEventListener('click', () => {
+      if (idx >= builderChannels.length - 1) return;
+      [builderChannels[idx + 1], builderChannels[idx]] = [builderChannels[idx], builderChannels[idx + 1]];
+      renderBuilderChannels();
+    });
+
+    const dupBtn = document.createElement('button');
+    dupBtn.type = 'button';
+    dupBtn.className = 'btn-sm';
+    dupBtn.textContent = '+';
+    dupBtn.title = 'Kanal duplizieren';
+    dupBtn.addEventListener('click', () => {
+      if (builderChannels.length >= 64) return;
+      builderChannels.splice(idx + 1, 0, { ...ch });
+      renderBuilderChannels();
+    });
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn-sm';
     delBtn.textContent = '×';
+    delBtn.title = 'Kanal entfernen';
     delBtn.addEventListener('click', () => {
       if (builderChannels.length <= 1) return;
       builderChannels.splice(idx, 1);
       renderBuilderChannels();
     });
 
-    row.append(num, roleSel, extraInp, delBtn);
+    row.append(num, roleSel, extraInp, upBtn, dnBtn, dupBtn, delBtn);
     list.appendChild(row);
   });
 }
 
 document.getElementById('bldAddChBtn').addEventListener('click', () => {
+  if (builderChannels.length >= 64) return;
   builderChannels.push({ role: 'dimmer' });
+  renderBuilderChannels();
+});
+document.getElementById('bldBlockPt16Btn').addEventListener('click', () => {
+  if (builderChannels.length + 4 > 64) return;
+  builderChannels.push({ role: 'pan' }, { role: 'pan_fine' }, { role: 'tilt' }, { role: 'tilt_fine' });
+  renderBuilderChannels();
+});
+document.getElementById('bldBlockRgbwBtn').addEventListener('click', () => {
+  if (builderChannels.length + 4 > 64) return;
+  builderChannels.push({ role: 'r' }, { role: 'g' }, { role: 'b' }, { role: 'w' });
+  renderBuilderChannels();
+});
+document.getElementById('bldBlockSeg4Btn').addEventListener('click', () => {
+  if (builderChannels.length + 12 > 64) return;
+  for (let s = 0; s < 4; s++) {
+    builderChannels.push({ role: 'seg_r', segment: s }, { role: 'seg_g', segment: s }, { role: 'seg_b', segment: s });
+  }
+  renderBuilderChannels();
+});
+document.getElementById('bldClearChBtn').addEventListener('click', () => {
+  builderChannels = [{ role: 'dimmer' }];
   renderBuilderChannels();
 });
 
@@ -1001,6 +1737,15 @@ function renderOflModePreview(modeIdx) {
 
 document.getElementById('oflModeSelect').addEventListener('change', (e) => {
   renderOflModePreview(Number(e.target.value) || 0);
+});
+
+document.getElementById('oflEditInBuilderBtn').addEventListener('click', () => {
+  const idx = Number(document.getElementById('oflModeSelect').value) || 0;
+  const mode = parsedImportData?.modes?.[idx];
+  if (!mode) return;
+  loadProfileIntoBuilder(mode.profile);
+  bldTabCustom.click();
+  showToast(`Importierten Modus im Kanal-Editor geöffnet: ${mode.name}`);
 });
 
 document.getElementById('oflConfirmImportBtn').addEventListener('click', async () => {
@@ -1279,10 +2024,49 @@ function setAudioButtons(mode) {
     : `Modus: Demo-Show (${engine.demoBpm} BPM)`;
 }
 
+// ---------------------------------------------------------------------------
+// Show Start / Stop (Standby by default) & Fixed Test Stage Scenes
+// ---------------------------------------------------------------------------
+const showRunBtn = document.getElementById('showRunBtn');
+const testSceneBtns = document.querySelectorAll('[data-test-scene]');
+
+function syncShowRunUI() {
+  const btn = document.getElementById('showRunBtn');
+  if (!btn) return;
+  const running = engine.running;
+  btn.setAttribute('aria-pressed', String(running));
+  btn.textContent = running ? t('top.show_stop') : t('top.show_start');
+  document.querySelectorAll('[data-test-scene]').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.testScene === engine.testScene));
+  });
+}
+
+function setShowRunning(on) {
+  engine.setRunning(on);
+  if (!on) dmxEngine.clearTestPose();
+  syncShowRunUI();
+  showToast(on ? t('toast.show_started') : t('toast.show_stopped'));
+}
+
+showRunBtn.addEventListener('click', () => setShowRunning(!engine.running));
+
+testSceneBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.testScene || 'off';
+    if (next !== 'off') dmxEngine.clearTestPose();
+    engine.setTestScene(next);
+    syncShowRunUI();
+    showToast(next === 'off' ? t('toast.test_scene_off') : `${t('ed.test_scenes_label')} ${btn.textContent}`);
+  });
+});
+
+syncShowRunUI();
+
 document.getElementById('btnSystemAudio').addEventListener('click', async () => {
   try {
     await engine.startSystemAudio();
     setAudioButtons('system');
+    setShowRunning(true);
     showToast('System- / DJ-Audio verbunden!');
   } catch (err) {
     showToast(err.message || 'System-Audio abgebrochen');
@@ -1295,6 +2079,7 @@ document.getElementById('btnMicAudio').addEventListener('click', async () => {
     await engine.startMicAudio(devId);
     await populateAudioDevices();
     setAudioButtons('mic');
+    setShowRunning(true);
     showToast('Audio-Eingang / Line-In aktiv!');
   } catch (err) {
     showToast('Audio-Eingang Fehler: ' + (err.message || err));
@@ -1304,10 +2089,12 @@ document.getElementById('btnMicAudio').addEventListener('click', async () => {
 document.getElementById('btnDemoAudio').addEventListener('click', () => {
   engine.useDemoMode(128);
   setAudioButtons('demo');
+  setShowRunning(true);
 });
 document.getElementById('btnDemoFast').addEventListener('click', () => {
   engine.useDemoMode(142);
   setAudioButtons('demo');
+  setShowRunning(true);
 });
 
 // ---------------------------------------------------------------------------
@@ -1325,6 +2112,8 @@ function bindSlider(id, outId, prop, scale = 0.01) {
 bindSlider('slIntensity', 'outIntensity', 'intensity');
 bindSlider('slHaze', 'outHaze', 'haze');
 bindSlider('slStrobeAmt', 'outStrobeAmt', 'strobeAmt');
+bindSlider('slMoveSpeed', 'outMoveSpeed', 'moveSpeed');
+bindSlider('slMoveSize', 'outMoveSize', 'moveSize');
 bindSlider('slSens', 'outSens', 'sensitivity');
 bindSlider('slReflect', 'outReflect', 'reflect');
 
@@ -1336,8 +2125,8 @@ bindSlider('slReflect', 'outReflect', 'reflect');
     });
   });
 
-document.getElementById('rigPresetSelect').addEventListener('change', (e) => {
-  const val = e.target.value;
+function applyRigPresetSelection(val) {
+  pushRigUndo();
   engine.settings.preset = val;
   if (val.startsWith('saved:') && appConfig.savedRigs?.[val.slice(6)]) {
     engine.fixtures = appConfig.savedRigs[val.slice(6)].map((f, i) => normalizeFixtureInstance(f, i, profileMap));
@@ -1346,15 +2135,17 @@ document.getElementById('rigPresetSelect').addEventListener('change', (e) => {
     engine.loadRigPreset(val);
   }
   selectedFixtureId = null;
-  updateDeleteRigBtn();
+  renderer.selectedIdx = -1;
+  syncRigPresetValue(val);
   renderFixtureInspector();
   renderUnifiedDmxList();
+  updateEditorToolbarState();
   persistRig(true);
   persistShowConfig();
   sendRigUpdate();
-});
+}
 
-document.getElementById('saveRigBtn').addEventListener('click', () => {
+function saveCurrentRigPrompt() {
   const curVal = document.getElementById('rigPresetSelect').value;
   const defaultName = curVal.startsWith('saved:') ? curVal.slice(6) : 'Eigenes Rig';
   const name = window.prompt('Name für dieses Rig:', defaultName);
@@ -1366,31 +2157,54 @@ document.getElementById('saveRigBtn').addEventListener('click', () => {
   appConfig.rigFixtures = clean;
   engine.settings.preset = `saved:${cleanName}`;
   rebuildRigPresetOptions();
-  document.getElementById('rigPresetSelect').value = engine.settings.preset;
-  updateDeleteRigBtn();
+  syncRigPresetValue(engine.settings.preset);
   wsSend({ type: 'save_config', show: engine.settings, rigFixtures: clean, savedRigs: appConfig.savedRigs });
   sendRigUpdate();
   showToast(`Rig „${cleanName}“ dauerhaft gespeichert!`);
-});
+}
 
-document.getElementById('deleteRigBtn').addEventListener('click', () => {
+function deleteSavedRig() {
   const val = document.getElementById('rigPresetSelect').value;
   if (!val.startsWith('saved:')) return;
   const name = val.slice(6);
+  pushRigUndo();
   delete appConfig.savedRigs[name];
   engine.settings.preset = 'mobile_dj';
   engine.loadRigPreset('mobile_dj');
   selectedFixtureId = null;
+  renderer.selectedIdx = -1;
   rebuildRigPresetOptions();
-  document.getElementById('rigPresetSelect').value = 'mobile_dj';
-  updateDeleteRigBtn();
+  syncRigPresetValue('mobile_dj');
   renderFixtureInspector();
   renderUnifiedDmxList();
+  updateEditorToolbarState();
   const clean = cleanRigSnapshot();
   appConfig.rigFixtures = clean;
   wsSend({ type: 'save_config', show: engine.settings, rigFixtures: clean, savedRigs: appConfig.savedRigs });
   sendRigUpdate();
   showToast(`Rig „${name}“ gelöscht`);
+}
+
+document.getElementById('rigPresetSelect').addEventListener('change', (e) => applyRigPresetSelection(e.target.value));
+document.getElementById('edRigPresetSelect').addEventListener('change', (e) => applyRigPresetSelection(e.target.value));
+document.getElementById('saveRigBtn').addEventListener('click', saveCurrentRigPrompt);
+document.getElementById('edSaveRigBtn').addEventListener('click', saveCurrentRigPrompt);
+document.getElementById('deleteRigBtn').addEventListener('click', deleteSavedRig);
+document.getElementById('edDeleteRigBtn').addEventListener('click', deleteSavedRig);
+
+document.getElementById('edEmptyRigBtn').addEventListener('click', () => {
+  if (!engine.fixtures.length) return;
+  pushRigUndo();
+  engine.fixtures = [];
+  selectedFixtureId = null;
+  renderer.selectedIdx = -1;
+  dmxEngine.clearTestPose();
+  persistRig(true);
+  sendRigUpdate();
+  renderFixtureInspector();
+  renderUnifiedDmxList();
+  updateEditorToolbarState();
+  showToast(t('ed.toast_empty'));
 });
 
 document.getElementById('chkCam').addEventListener('change', async (e) => {
@@ -1456,19 +2270,113 @@ document.getElementById('copyObsBtn').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Interactive Stage Rig Editor (1:1 synced with DMX Inspector!)
+// Editor Toolbar (accessible role="toolbar") & Selected-Fixture Action Strip
 // ---------------------------------------------------------------------------
-let dragIdx = -1;
-const editBtn = document.getElementById('toggleEditBtn');
-const editChip = document.getElementById('editHintChip');
+const edToggleGrid = document.getElementById('edToggleGrid');
+const edToggleSym = document.getElementById('edToggleSym');
+const edToggleSetupLight = document.getElementById('edToggleSetupLight');
+const edUndoBtn = document.getElementById('edUndoBtn');
+const edSelIdle = document.getElementById('edSelIdle');
+const edSelActive = document.getElementById('edSelActive');
+const edSelName = document.getElementById('edSelName');
+const edSelAddr = document.getElementById('edSelAddr');
+const edLocateBtn = document.getElementById('edLocateBtn');
+const edDupBtn = document.getElementById('edDupBtn');
+const edMirrorBtn = document.getElementById('edMirrorBtn');
+const edAlignYBtn = document.getElementById('edAlignYBtn');
+const edDistributeBtn = document.getElementById('edDistributeBtn');
+const edDeleteFxBtn = document.getElementById('edDeleteFxBtn');
 
-editBtn.addEventListener('click', () => {
-  renderer.editMode = !renderer.editMode;
-  editBtn.classList.toggle('btn-active', renderer.editMode);
-  editBtn.textContent = renderer.editMode ? t('setup.edit_done') : t('setup.edit_rig');
-  editChip.hidden = !renderer.editMode;
-  addFxTypeSelect.hidden = !renderer.editMode;
+function updateEditorToolbarState() {
+  const fx = getSelectedFixture();
+  if (edUndoBtn) edUndoBtn.setAttribute('aria-disabled', rigUndoStack.length === 0 ? 'true' : 'false');
+  if (edSelIdle && edSelActive) {
+    edSelIdle.hidden = Boolean(fx);
+    edSelActive.hidden = !fx;
+    if (fx) {
+      const chCount = profileChannelCount(profileMap[fx.profileId]);
+      const endAddr = Math.min(512, (fx.addr || 1) + chCount - 1);
+      edSelName.textContent = fx.name;
+      edSelAddr.textContent = fx.dmxEnabled ? `DMX ${fx.addr}–${endAddr}` : t('dmx.visual_only');
+    }
+  }
+}
+
+edToggleGrid.addEventListener('click', () => {
+  renderer.showGrid = !renderer.showGrid;
+  edToggleGrid.setAttribute('aria-pressed', String(renderer.showGrid));
 });
+edToggleSym.addEventListener('click', () => {
+  renderer.showSymmetry = !renderer.showSymmetry;
+  edToggleSym.setAttribute('aria-pressed', String(renderer.showSymmetry));
+});
+edToggleSetupLight.addEventListener('click', () => {
+  renderer.setupLight = !renderer.setupLight;
+  edToggleSetupLight.setAttribute('aria-pressed', String(renderer.setupLight));
+});
+edUndoBtn.addEventListener('click', () => {
+  if (edUndoBtn.getAttribute('aria-disabled') === 'true') return;
+  undoRigChange();
+});
+
+edLocateBtn.addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  dmxEngine.locateFixture(fx.id, 2000);
+  showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
+});
+edDupBtn.addEventListener('click', duplicateSelectedFixture);
+edMirrorBtn.addEventListener('click', mirrorSelectedFixture);
+edAlignYBtn.addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  pushRigUndo();
+  const n = alignFixturesY(engine.fixtures, fx);
+  persistRig(true);
+  sendRigUpdate();
+  renderFixtureInspector();
+  showToast(`${n} Lampen auf Höhe Y=${(fx.y * 100).toFixed(0)}% ausgerichtet`);
+});
+edDistributeBtn.addEventListener('click', () => {
+  const fx = getSelectedFixture();
+  if (!fx) return;
+  pushRigUndo();
+  const n = distributeFixturesX(engine.fixtures, fx);
+  if (n >= 2) {
+    persistRig(true);
+    sendRigUpdate();
+    renderFixtureInspector();
+    showToast(`${n} Lampen symmetrisch verteilt`);
+  }
+});
+edDeleteFxBtn.addEventListener('click', deleteSelectedFixture);
+
+// Roving-tabindex fallback for role="toolbar" when native focusgroup is unsupported
+const editorToolbarEl = document.getElementById('editorToolbar');
+if (editorToolbarEl && !('focusGroup' in HTMLElement.prototype)) {
+  const items = Array.from(editorToolbarEl.querySelectorAll('button'));
+  items.forEach((b, i) => { b.tabIndex = i === 0 ? 0 : -1; });
+  editorToolbarEl.addEventListener('focusin', ({ target }) => {
+    if (items.includes(target)) items.forEach((b) => { b.tabIndex = b === target ? 0 : -1; });
+  });
+  editorToolbarEl.addEventListener('keydown', (e) => {
+    const idx = items.indexOf(document.activeElement);
+    if (idx < 0) return;
+    const rtl = getComputedStyle(editorToolbarEl).direction === 'rtl';
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + (rtl ? -1 : 1) + items.length) % items.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx + (rtl ? 1 : -1) + items.length) % items.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = items.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      items[nextIdx].focus();
+    }
+  });
+}
+
+let dragIdx = -1;
+let dragMode = 'none'; // 'none' | 'move' | 'aim'
 
 function canvasNormCoords(e) {
   const r = canvas.getBoundingClientRect();
@@ -1479,70 +2387,113 @@ function canvasNormCoords(e) {
 }
 
 function findFixtureNear(nx, ny) {
-  let best = -1, bestD = 0.032;
+  let best = -1, bestD = 0.038;
   for (let i = 0; i < engine.fixtures.length; i++) {
     const f = engine.fixtures[i];
-    const d = Math.hypot(f.x - nx, f.y - ny);
+    const d = Math.hypot((f.x - nx) * 1.4, f.y - ny);
     if (d < bestD) { bestD = d; best = i; }
   }
   return best;
 }
 
+function isNearSelectedAimHandle(nx, ny) {
+  const fx = getSelectedFixture();
+  if (!fx) return false;
+  const h = renderer.getAimHandleNorm(fx);
+  return Math.hypot((h.x - nx) * 1.4, h.y - ny) < 0.032;
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   if (!renderer.editMode || e.button !== 0) return;
   const { x, y } = canvasNormCoords(e);
+
+  // 1. Check draggable Aim-Handle on currently selected fixture first
+  if (renderer.selectedIdx >= 0 && isNearSelectedAimHandle(x, y)) {
+    pushRigUndo();
+    dragIdx = renderer.selectedIdx;
+    dragMode = 'aim';
+    canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = 'crosshair';
+    return;
+  }
+
+  // 2. Check fixture body hit
   const idx = findFixtureNear(x, y);
   dragIdx = idx;
   if (idx >= 0) {
+    pushRigUndo();
+    dragMode = 'move';
     selectFixtureById(engine.fixtures[idx].id);
     canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = 'grabbing';
   } else {
+    dragMode = 'none';
     selectFixtureById(null);
   }
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (!renderer.editMode || dragIdx < 0) return;
+  if (!renderer.editMode) return;
   const { x, y } = canvasNormCoords(e);
-  engine.fixtures[dragIdx].x = Math.max(0.02, Math.min(0.98, x));
-  engine.fixtures[dragIdx].y = Math.max(0.03, Math.min(0.92, y));
-  sendRigUpdate();
+
+  if (dragMode === 'aim' && dragIdx >= 0 && engine.fixtures[dragIdx]) {
+    const f = engine.fixtures[dragIdx];
+    const r = canvas.getBoundingClientRect();
+    const dx = (x - f.x) * Math.max(1, r.width);
+    const dy = (y - f.y) * Math.max(1, r.height);
+    let deg = ((Math.atan2(dy, dx) * 180 / Math.PI) + 360) % 360;
+    if (renderer.showGrid && !e.altKey) deg = Math.round(deg / 5) * 5 % 360;
+    else deg = Math.round(deg) % 360;
+    f.a = deg;
+    document.getElementById('inspAngleRange').value = deg;
+    document.getElementById('inspAngleNum').value = deg;
+    sendRigUpdate();
+    return;
+  }
+
+  if (dragMode === 'move' && dragIdx >= 0 && engine.fixtures[dragIdx]) {
+    const snapped = snapStageCoords(x, y, renderer.showGrid && !e.altKey);
+    engine.fixtures[dragIdx].x = snapped.x;
+    engine.fixtures[dragIdx].y = snapped.y;
+    document.getElementById('inspPosX').value = (snapped.x * 100).toFixed(1);
+    document.getElementById('inspPosY').value = (snapped.y * 100).toFixed(1);
+    sendRigUpdate();
+    return;
+  }
+
+  // Hover affordance
+  if (renderer.selectedIdx >= 0 && isNearSelectedAimHandle(x, y)) {
+    renderer.hoverIdx = -1;
+    canvas.style.cursor = 'crosshair';
+  } else {
+    const hov = findFixtureNear(x, y);
+    renderer.hoverIdx = hov;
+    canvas.style.cursor = hov >= 0 ? 'grab' : 'default';
+  }
 });
 
 canvas.addEventListener('pointerup', () => {
-  if (dragIdx >= 0) persistRig(true);
+  if (dragIdx >= 0) {
+    persistRig(true);
+    renderFixtureInspector();
+  }
   dragIdx = -1;
+  dragMode = 'none';
+  canvas.style.cursor = 'default';
 });
 
+canvas.addEventListener('pointerleave', () => {
+  renderer.hoverIdx = -1;
+  if (dragMode === 'none') canvas.style.cursor = 'default';
+});
+
+// Non-destructive right-click in editor (selects fixture instead of deleting it!)
 canvas.addEventListener('contextmenu', (e) => {
   if (!renderer.editMode) return;
   e.preventDefault();
   const { x, y } = canvasNormCoords(e);
   const idx = findFixtureNear(x, y);
-  if (idx >= 0) {
-    const removed = engine.fixtures.splice(idx, 1)[0];
-    if (removed && selectedFixtureId === removed.id) selectedFixtureId = null;
-    renderer.selectedIdx = -1;
-  } else {
-    const t = Number(addFxTypeSelect.value) || 0;
-    const ft = FX_TYPES.find(ft => ft.code === t);
-    const created = normalizeFixtureInstance({
-      id: 'fx_' + Date.now(),
-      name: `${ft ? ft.label : 'Fixture'} ${engine.fixtures.length + 1}`,
-      t,
-      x,
-      y,
-      a: y > 0.55 ? 270 : 90,
-      dmxEnabled: false,
-    }, engine.fixtures.length, profileMap);
-    created.addr = findNextFreeAddress(engine.fixtures, profileMap, profileChannelCount(profileMap[created.profileId]), 0);
-    engine.fixtures.push(created);
-    selectFixtureById(created.id);
-  }
-  sendRigUpdate();
-  persistRig(true);
-  renderFixtureInspector();
-  renderUnifiedDmxList();
+  if (idx >= 0) selectFixtureById(engine.fixtures[idx].id);
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -1550,9 +2501,43 @@ canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   const f = engine.fixtures[renderer.selectedIdx];
   f.a = (f.a + (e.deltaY > 0 ? 15 : -15) + 360) % 360;
+  document.getElementById('inspAngleRange').value = Math.round(f.a);
+  document.getElementById('inspAngleNum').value = Math.round(f.a);
   sendRigUpdate();
   persistRig(false);
 }, { passive: false });
+
+// Drag & Drop from Fixture Explorer directly onto Stage Canvas
+const stageDropZone = document.getElementById('stageDropZone');
+stageDropZone.addEventListener('dragover', (e) => {
+  if (appMode !== 'editor') return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  stageDropZone.classList.add('drop-active');
+  const { x, y } = canvasNormCoords(e);
+  const snapped = snapStageCoords(x, y, renderer.showGrid);
+  const prof = draggingProfileId ? profileMap[draggingProfileId] : null;
+  renderer.dropPreview = {
+    x: snapped.x,
+    y: snapped.y,
+    label: prof ? prof.name.split('(')[0].trim() : 'Fixture',
+  };
+});
+stageDropZone.addEventListener('dragleave', () => {
+  stageDropZone.classList.remove('drop-active');
+  renderer.dropPreview = null;
+});
+stageDropZone.addEventListener('drop', (e) => {
+  if (appMode !== 'editor') return;
+  e.preventDefault();
+  stageDropZone.classList.remove('drop-active');
+  renderer.dropPreview = null;
+  const profileId = e.dataTransfer.getData('text/plain') || draggingProfileId;
+  if (!profileId || !profileMap[profileId]) return;
+  const { x, y } = canvasNormCoords(e);
+  addFixtureFromProfile(profileId, x, y);
+  draggingProfileId = null;
+});
 
 // ---------------------------------------------------------------------------
 // Live Performance Pads & Keyboard Shortcuts & Tempo Buttons
@@ -1616,6 +2601,35 @@ document.getElementById('lockBpmBtn').addEventListener('click', (e) => {
 
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+  if (builderDialog.open || guideDialog.open) return;
+
+  // Dedicated EDITOR keyboard shortcuts
+  if (appMode === 'editor') {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault();
+      undoRigChange();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+      e.preventDefault();
+      duplicateSelectedFixture();
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selectedFixtureId) {
+        e.preventDefault();
+        deleteSelectedFixture();
+      }
+      return;
+    }
+    if (e.key === 'Escape' && selectedFixtureId) {
+      selectFixtureById(null);
+      return;
+    }
+    if (e.key === 'b' || e.key === 'B') toggleBlackout();
+    return;
+  }
+
   if (e.repeat) return;
   if (e.code === 'Space') { e.preventDefault(); engine.triggerDrop(); }
   else if (e.key === 's' || e.key === 'S') setHoldStrobe(true);
@@ -1665,6 +2679,8 @@ const previewStatus = document.getElementById('previewStatus');
 const midiTxCount = document.getElementById('midiTxCount');
 
 let lastEngineMs = performance.now();
+let sentStandbyZero = false;
+
 function stepAndDispatch() {
   const now = performance.now();
   const dt = (now - lastEngineMs) / 1000;
@@ -1673,15 +2689,29 @@ function stepAndDispatch() {
   const frame = engine.step(dt);
   latestFrame = frame;
 
-  // 1. Wolfmix MK2 MIDI
-  if (midiCtrl) midiCtrl.onShowFrame(frame);
+  const outputActive = engine.running || engine.testScene !== 'off' || dmxEngine.hasActiveOverride();
+
+  // 1. Wolfmix MK2 MIDI (only when show is running)
+  if (midiCtrl && engine.running) midiCtrl.onShowFrame(frame);
 
   // 2. Unified Channel-Driven 512-ch DMX Compilation & Transmission (~35 Hz)
+  //    When stopped (STANDBY) with no Test Scene / Locate / Limit-Test: send ONE clean
+  //    all-zeros frame to shut lights off cleanly, then stop sending show signals!
   if (appConfig) {
     dmxEngine.compute(frame, engine.fixtures, profileMap);
-    if (now - lastDmxSent >= 26 && (appConfig.artnet?.enabled || appConfig.sacn?.enabled || latestHwStatus?.usbdmx?.connected)) {
-      lastDmxSent = now;
-      wsSend({ type: 'dmx_frame', dmx: dmxEngine.toBase64() });
+    const hwReady = Boolean(appConfig.artnet?.enabled || appConfig.sacn?.enabled || latestHwStatus?.usbdmx?.connected);
+    if (hwReady) {
+      if (outputActive) {
+        sentStandbyZero = false;
+        if (now - lastDmxSent >= 26) {
+          lastDmxSent = now;
+          wsSend({ type: 'dmx_frame', dmx: dmxEngine.toBase64() });
+        }
+      } else if (!sentStandbyZero) {
+        sentStandbyZero = true;
+        lastDmxSent = now;
+        wsSend({ type: 'dmx_frame', dmx: dmxEngine.toBase64() });
+      }
     }
   }
 
@@ -1716,12 +2746,38 @@ function paintUI() {
       dmxMiniBars[i].style.height = `${Math.max(4, Math.round((dmxEngine.universe[i] / 255) * 100))}%`;
     }
 
-    const visCount = latestHwStatus?.visualClients || 0;
-    const modeStr = engine.audioMode === 'system' ? 'System-Audio'
-      : engine.audioMode === 'mic' ? 'Line-In'
-      : `Demo ${engine.demoBpm} BPM`;
-    const moveStr = frame.movePatternName ? ` • ${frame.movePatternName}` : '';
-    previewStatus.textContent = `${modeStr}${moveStr} • Visual-Clients: ${visCount}`;
+    // Live DMX channel values in Editor Inspector
+    if (appMode === 'editor' && selectedFixtureId) {
+      const chMap = document.getElementById('inspChannelMap');
+      if (chMap) {
+        chMap.querySelectorAll('[data-dmx-idx]').forEach((sp) => {
+          const idx = Number(sp.dataset.dmxIdx);
+          if (idx >= 0 && idx < 512) sp.textContent = String(dmxEngine.universe[idx]);
+        });
+      }
+    }
+
+    if (appMode === 'editor') {
+      let usedCh = 0;
+      for (const fx of engine.fixtures) {
+        if (fx.dmxEnabled) usedCh += profileChannelCount(profileMap[fx.profileId]);
+      }
+      const stateTag = engine.testScene !== 'off'
+        ? frame.movePatternName
+        : engine.running ? 'LIVE' : 'STANDBY';
+      previewStatus.textContent = `${stateTag} • ${engine.fixtures.length} Lampen • ${usedCh} / 512 DMX`;
+    } else {
+      const visCount = latestHwStatus?.visualClients || 0;
+      const modeStr = !engine.running && engine.testScene === 'off'
+        ? 'STANDBY (Gestoppt)'
+        : engine.testScene !== 'off'
+          ? frame.movePatternName
+          : engine.audioMode === 'system' ? 'System-Audio'
+            : engine.audioMode === 'mic' ? 'Line-In'
+              : `Demo ${engine.demoBpm} BPM`;
+      const moveStr = engine.running && frame.movePatternName ? ` • ${frame.movePatternName}` : '';
+      previewStatus.textContent = `${modeStr}${moveStr} • Visual-Clients: ${visCount}`;
+    }
 
     if (midiCtrl) {
       midiTxCount.textContent = `Notes: ${midiCtrl.notesSent} • Clock: ${midiCtrl.clockPulses}`;

@@ -40,14 +40,41 @@ export const MOVE_PATTERNS = [
   'Hallen-Sweep (Pan)',
 ];
 
+export const TEST_SCENES = [
+  { id: 'off',    label: 'Aus' },
+  { id: 'center', label: 'Mitte' },
+  { id: 'fan',    label: 'Fächer' },
+  { id: 'cross',  label: 'Kreuz' },
+  { id: 'high',   label: 'Hoch' },
+  { id: 'crowd',  label: 'Publikum' },
+  { id: 'colors', label: 'Farb-ID' },
+];
+
+export const IDLE_MODES = [
+  { id: 'chill',    label: 'Ruhiges Zufallsprogramm (Slow Demo)' },
+  { id: 'continue', label: 'Letztes Programm weiterlaufen' },
+  { id: 'static',   label: 'Statisches Ambiente (Farben)' },
+  { id: 'blackout', label: 'Ausblenden (Dunkel)' },
+];
+
+export const IDLE_COLORS = [
+  { id: 'auto',    label: 'Sanfter Farbwechsel' },
+  { id: 'palette', label: 'Aktuelle Show-Farben' },
+  { id: 'warm',    label: 'Warmweiß / Amber' },
+  { id: 'blue',    label: 'Tiefblau / Eisblau' },
+  { id: 'red',     label: 'Rot / Warmes Orange' },
+  { id: 'purple',  label: 'Violett / Magenta' },
+  { id: 'rainbow', label: 'Bunte Farben (gemischt)' },
+];
+
 export const PALETTES = [
-  { name: 'Neon Cyber',  cols: [[1.0, 0.0, 0.55], [0.0, 0.78, 1.0], [0.15, 0.2, 1.0], [0.75, 0.1, 1.0]] },
-  { name: 'Lava Fire',   cols: [[1.0, 0.06, 0.02], [1.0, 0.38, 0.0], [1.0, 0.68, 0.1], [1.0, 0.88, 0.65]] },
-  { name: 'Ice Blue',    cols: [[0.12, 0.45, 1.0], [0.0, 0.92, 1.0], [0.82, 0.92, 1.0], [0.25, 0.18, 1.0]] },
-  { name: 'Acid Rave',   cols: [[0.25, 1.0, 0.05], [0.92, 1.0, 0.0], [0.0, 1.0, 0.52], [1.0, 1.0, 1.0]] },
-  { name: 'Ultraviolet', cols: [[0.52, 0.05, 1.0], [1.0, 0.0, 0.82], [0.22, 0.05, 0.9], [0.0, 0.55, 1.0]] },
-  { name: 'Sunset Gold', cols: [[1.0, 0.42, 0.05], [1.0, 0.08, 0.45], [1.0, 0.76, 0.15], [1.0, 0.95, 0.85]] },
-  { name: 'Techno Red',  cols: [[1.0, 0.04, 0.04], [0.95, 0.95, 1.0], [0.75, 0.0, 0.15], [1.0, 1.0, 1.0]] },
+  { name: 'Neon Cyber',  cols: [[1.0, 0.0, 0.42], [0.0, 0.55, 1.0], [0.0, 0.12, 1.0], [0.68, 0.0, 1.0]] },
+  { name: 'Lava Fire',   cols: [[1.0, 0.0, 0.0],  [1.0, 0.28, 0.0], [1.0, 0.55, 0.0], [1.0, 0.0, 0.18]] },
+  { name: 'Ice Blue',    cols: [[0.0, 0.25, 1.0], [0.0, 0.62, 1.0], [0.0, 0.0, 1.0],  [0.35, 0.0, 1.0]] },
+  { name: 'Acid Rave',   cols: [[0.15, 1.0, 0.0], [0.85, 1.0, 0.0], [0.0, 1.0, 0.35], [0.0, 0.55, 1.0]] },
+  { name: 'Ultraviolet', cols: [[0.42, 0.0, 1.0], [1.0, 0.0, 0.55], [0.15, 0.0, 1.0], [0.0, 0.32, 1.0]] },
+  { name: 'Sunset Gold', cols: [[1.0, 0.30, 0.0], [1.0, 0.0, 0.35], [1.0, 0.58, 0.0], [0.55, 0.0, 1.0]] },
+  { name: 'Techno Red',  cols: [[1.0, 0.0, 0.0],  [0.0, 0.25, 1.0], [1.0, 0.0, 0.22], [1.0, 0.45, 0.0]] },
 ];
 
 const WHITE = [1.0, 1.0, 1.0];
@@ -82,64 +109,87 @@ export function ih(a, b) {
   return (x & 0xffffff) / 16777216;
 }
 
-function hsvToRgb(h, s, v) {
-  h = frac(h) * 6;
-  const f = h - Math.floor(h);
-  const p = v * (1 - s);
-  const q = v * (1 - s * f);
-  const t = v * (1 - s * (1 - f));
-  switch (Math.floor(h) % 6) {
-    case 0: return [v, t, p];
-    case 1: return [q, v, p];
-    case 2: return [p, v, t];
-    case 3: return [p, q, v];
-    case 4: return [t, p, v];
-    default: return [v, p, q];
-  }
+// Stage-LED calibrated 12-stop hue ring: every stop has min(R,G,B) === 0 (100% pure saturation)
+// and green-balanced yellow/cyan so physical RGBW DMX fixtures look vivid and NEVER whitish/pastel.
+const STAGE_HUE_RING = [
+  [1.00, 0.00, 0.00], // 0: Deep Red
+  [1.00, 0.22, 0.00], // 1: Fiery Orange
+  [1.00, 0.52, 0.00], // 2: Rich Amber / Gold
+  [0.35, 1.00, 0.00], // 3: Vivid Acid Lime
+  [0.00, 1.00, 0.00], // 4: Pure Emerald Green
+  [0.00, 0.88, 0.42], // 5: Deep Teal / Mint
+  [0.00, 0.52, 1.00], // 6: Rich Electric Cyan
+  [0.00, 0.16, 1.00], // 7: Deep Ocean Blue
+  [0.00, 0.00, 1.00], // 8: Pure Cobalt Blue
+  [0.38, 0.00, 1.00], // 9: Deep UV Violet
+  [0.82, 0.00, 1.00], // 10: Deep Electric Purple
+  [1.00, 0.00, 0.38], // 11: Club Magenta
+];
+
+function stageHueToRgb(h) {
+  const pos = frac(h) * STAGE_HUE_RING.length;
+  const i0 = Math.floor(pos) % STAGE_HUE_RING.length;
+  const i1 = (i0 + 1) % STAGE_HUE_RING.length;
+  const t = pos - Math.floor(pos);
+  const c0 = STAGE_HUE_RING[i0];
+  const c1 = STAGE_HUE_RING[i1];
+  const r = c0[0] + (c1[0] - c0[0]) * t;
+  const g = c0[1] + (c1[1] - c0[1]) * t;
+  const b = c0[2] + (c1[2] - c0[2]) * t;
+  const peak = Math.max(r, g, b, 0.001);
+  return [r / peak, g / peak, b / peak];
 }
 
 export function genPalette(seed, hueOverride = null) {
   const h = hueOverride !== null ? frac(hueOverride) : ih(seed, 1);
-  const s = 0.88 + 0.12 * ih(seed, 3);
   const scheme = Math.floor(ih(seed, 2) * 5.99);
-  const pal = [[1, 1, 1], [1, 1, 1], [1, 1, 1], [1.0, 0.95, 0.88]];
+  const pal = [
+    stageHueToRgb(h),
+    stageHueToRgb(h + 0.5),
+    stageHueToRgb(h + 0.25),
+    stageHueToRgb(h + 0.75),
+  ];
   switch (scheme) {
-    case 0: // complementary
-      pal[0] = hsvToRgb(h, s, 1);
-      pal[1] = hsvToRgb(h + 0.5, s, 1);
-      pal[2] = hsvToRgb(h, 0.5, 1);
+    case 0: // high-contrast complementary
+      pal[0] = stageHueToRgb(h);
+      pal[1] = stageHueToRgb(h + 0.5);
+      pal[2] = stageHueToRgb(h + 0.5 - 1 / 12);
+      pal[3] = stageHueToRgb(h + 1 / 12);
       break;
     case 1: // split complementary
-      pal[0] = hsvToRgb(h, s, 1);
-      pal[1] = hsvToRgb(h + 0.5 - 1 / 12, s, 1);
-      pal[2] = hsvToRgb(h + 0.5 + 1 / 12, s, 1);
+      pal[0] = stageHueToRgb(h);
+      pal[1] = stageHueToRgb(h + 0.5 - 1 / 12);
+      pal[2] = stageHueToRgb(h + 0.5 + 1 / 12);
+      pal[3] = stageHueToRgb(h + 0.25);
       break;
-    case 2: // triad
-      pal[0] = hsvToRgb(h, s, 1);
-      pal[1] = hsvToRgb(h + 1 / 3, s, 1);
-      pal[2] = hsvToRgb(h + 2 / 3, s, 1);
+    case 2: // vivid triad
+      pal[0] = stageHueToRgb(h);
+      pal[1] = stageHueToRgb(h + 1 / 3);
+      pal[2] = stageHueToRgb(h + 2 / 3);
+      pal[3] = stageHueToRgb(h + 0.5);
       break;
-    case 3: // analogous + complement accent
-      pal[0] = hsvToRgb(h, s, 1);
-      pal[1] = hsvToRgb(h + 1 / 12, s, 1);
-      pal[2] = hsvToRgb(h - 1 / 12, s, 1);
-      pal[3] = hsvToRgb(h + 0.5, 0.9, 1);
+    case 3: // analogous + bold complement
+      pal[0] = stageHueToRgb(h);
+      pal[1] = stageHueToRgb(h + 1 / 6);
+      pal[2] = stageHueToRgb(h - 1 / 12);
+      pal[3] = stageHueToRgb(h + 0.5);
       break;
-    case 4: // tetrad
-      pal[0] = hsvToRgb(h, s, 1);
-      pal[1] = hsvToRgb(h + 1 / 6, s, 1);
-      pal[2] = hsvToRgb(h + 0.5, s, 1);
-      pal[3] = hsvToRgb(h + 2 / 3, s, 1);
+    case 4: // festival tetrad
+      pal[0] = stageHueToRgb(h);
+      pal[1] = stageHueToRgb(h + 0.42);
+      pal[2] = stageHueToRgb(h + 0.58);
+      pal[3] = stageHueToRgb(h + 0.75);
       break;
-    default: // monochrome + white
-      pal[0] = hsvToRgb(h, 1, 1);
-      pal[1] = hsvToRgb(h + 0.03, 0.6, 1);
-      pal[2] = hsvToRgb(h - 0.03, 0.85, 1);
+    default: // club duotone (deep primary + bold offset)
+      pal[0] = stageHueToRgb(h);
+      pal[1] = stageHueToRgb(h + 0.35);
+      pal[2] = stageHueToRgb(h + 0.65);
+      pal[3] = stageHueToRgb(h + 0.5);
       break;
   }
   for (let i = 0; i < 4; i++) {
     for (let j = 0; j < 3; j++) {
-      pal[i][j] = pal[i][j] * 0.93 + 0.07;
+      pal[i][j] = pal[i][j] < 0.04 ? 0 : clamp(pal[i][j], 0, 1);
     }
   }
   return pal;
@@ -326,6 +376,10 @@ export class ShowEngine {
       customColorCount: 2,
       backdropPattern: -1,
       movePattern: -1,
+      moveSpeed: 0.6,
+      moveSize: 0.6,
+      idleMode: 'chill',
+      idleColor: 'auto',
       intensity: 1.0,
       haze: 0.65,
       bloom: 0.9,
@@ -376,6 +430,11 @@ export class ShowEngine {
     this.envPeak = 0.05;
     this.lowTime = 0;
     this.silence = 0;
+    this.idleBlend = 0;
+    this.idleTime = 0;
+    this.lastActiveL = 0.58;
+    this.idleLookTimer = 0;
+    this.idleSongTimer = 0;
     this.inBreak = false;
     this.retHits = 0;
     this.retT = 0;
@@ -433,10 +492,12 @@ export class ShowEngine {
     this.blackout = false;
     this.black = 0;
     this.freeze = false;
+    this.running = false; // Show starts in STANDBY so patching/configuring stays calm
+    this.testScene = 'off'; // 'off' | 'center' | 'fan' | 'cross' | 'high' | 'crowd' | 'colors'
     this.holdStrobe = false;
     this.holdBlinder = false;
     this.tapTimes = [];
-    this.phaseLabel = 'GROOVE'; // CHILL | GROOVE | ENERGY | BUILDUP | DROP | BLACKOUT
+    this.phaseLabel = 'STANDBY'; // STANDBY | TEST | CHILL | GROOVE | ENERGY | BUILDUP | DROP | BLACKOUT
 
     // Event hooks
     this.onBeat = null;
@@ -520,6 +581,33 @@ export class ShowEngine {
     this.demoBpm = bpm;
     this.audioMode = 'demo';
     if (!this.settings.bpmLock) this.bpm = bpm;
+  }
+
+  setRunning(on) {
+    this.running = Boolean(on);
+    if (this.running && this.testScene !== 'off') {
+      this.testScene = 'off';
+    }
+    if (!this.running) {
+      this.strobeBurst = 0;
+      this.strobeVal = 0;
+      this.blinder = 0;
+      this.co2 = 0;
+      this.fire = 0;
+      this.spark = 0;
+      this.beatPulse = 0;
+      this.phaseLabel = this.testScene !== 'off' ? 'TEST' : 'STANDBY';
+    }
+  }
+
+  setTestScene(sceneId) {
+    const valid = TEST_SCENES.some(s => s.id === sceneId) ? sceneId : 'off';
+    this.testScene = valid;
+    if (valid !== 'off') {
+      this.phaseLabel = 'TEST';
+    } else if (!this.running) {
+      this.phaseLabel = 'STANDBY';
+    }
   }
 
   tapBpm() {
@@ -769,6 +857,29 @@ export class ShowEngine {
 
   step(dt) {
     dt = clamp(dt, 0.001, 0.06);
+
+    // 1. Fixed Calibration / Test Stage Scene overrides normal show cleanly
+    if (this.testScene && this.testScene !== 'off') {
+      this.time += dt;
+      this.phaseLabel = 'TEST';
+      return this.buildTestSceneFrame(this.testScene);
+    }
+
+    // 2. Standby / Stopped state: calm dark stage, zero DMX show output
+    if (!this.running) {
+      this.phaseLabel = 'STANDBY';
+      this.beatPulse = 0;
+      this.strobeVal = 0;
+      this.blinder = 0;
+      this.build = 0;
+      this.L = 0;
+      this.bass = 0;
+      this.mid = 0;
+      this.high = 0;
+      this.bands.fill(0);
+      return this.buildStandbyFrame();
+    }
+
     if (this.freeze) return this.buildFrameState();
 
     this.time += dt;
@@ -786,10 +897,10 @@ export class ShowEngine {
     if (em > this.peak) this.peak = em;
     if (this.peak < 0.08) this.peak = 0.08;
 
+    const idleMode = this.settings.idleMode || 'chill';
     const sound = rms > 0.0018;
     let Lraw = sstep(0.28, 0.92, em / this.peak);
-    if (sound && Lraw < 0.22) Lraw = 0.22;
-    if (!sound) Lraw = 0;
+    if (sound && Lraw < 0.30) Lraw = 0.30;
 
     // Break & DROP detection
     this.env *= Math.exp(-dt * 2.2);
@@ -804,6 +915,60 @@ export class ShowEngine {
       if (this.silence > 3.0) this.lowTime = 0;
     } else {
       this.silence = 0;
+    }
+
+    const inSilenceIdle = live && this.silence > 1.6;
+    if (sound || !live) {
+      if (sound) {
+        this.lastActiveL += (clamp(Lraw, 0.42, 0.85) - this.lastActiveL) * (1 - Math.exp(-dt * 2.0));
+      }
+      this.idleBlend += (0 - this.idleBlend) * (1 - Math.exp(-dt * 6.0));
+      this.idleLookTimer = 0;
+      this.idleSongTimer = 0;
+    } else if (inSilenceIdle) {
+      this.idleBlend += (1 - this.idleBlend) * (1 - Math.exp(-dt * 1.4));
+      this.idleTime += dt;
+    }
+
+    if (!sound) {
+      if (!live) {
+        Lraw = 0.35;
+      } else if (idleMode === 'blackout') {
+        // Gentle 2.4s grace period so short gaps between songs don't flicker dark
+        Lraw = this.silence <= 2.4 ? Math.max(0.32, this.lastActiveL * 0.72) : 0;
+      } else if (idleMode === 'continue') {
+        Lraw = clamp(this.lastActiveL * 0.82, 0.48, 0.74);
+      } else if (idleMode === 'static') {
+        Lraw = 0.68;
+      } else {
+        // 'chill': calm, slow ambient breathing (Slow Demo)
+        Lraw = 0.50 + 0.16 * Math.sin(this.idleTime * 0.35);
+      }
+    }
+
+    // In calm/continue/static silence modes, supply soft ambient band energy so Washes/KLS stay glowing
+    if (inSilenceIdle && idleMode !== 'blackout') {
+      const wave = idleMode === 'static'
+        ? 0.55
+        : (idleMode === 'chill'
+            ? 0.42 + 0.18 * Math.sin(this.idleTime * 0.6)
+            : 0.45 + 0.18 * Math.sin(this.tb * PI * 0.5));
+      for (let b = 0; b < NB; b++) {
+        bands[b] = Math.max(bands[b], clamp(wave * (0.85 + 0.15 * Math.sin(this.idleTime * 0.4 + b * 0.5)), 0.25, 0.75));
+      }
+      if (idleMode === 'chill') {
+        this.idleLookTimer += dt;
+        if (this.idleLookTimer > 18.0) {
+          this.idleLookTimer = 0;
+          this.slot++;
+          this._setLook();
+        }
+        this.idleSongTimer += dt;
+        if (this.idleSongTimer > 34.0) {
+          this.idleSongTimer = 0;
+          this.newSong('ambient');
+        }
+      }
     }
 
     const strong = this.env > 0.50 * this.envPeak;
@@ -979,12 +1144,22 @@ export class ShowEngine {
     const bt = ((this.inBreak || this.L < 0.36) && sound && this.build < 0.02 && dropb > 16) ? 1 : 0;
     this.ball += (bt - this.ball) * (1 - Math.exp(-dt * (bt > this.ball ? 0.7 : 3.0)));
 
-    // Beat clock with soft phase lock
-    this.tb += dt * this.bpm / 60;
-    this.tmv += dt * this.bpm / 60;
-    const errMv = this.tb - this.tmv;
-    if (Math.abs(errMv) > 1.5) this.tmv = this.tb;
-    else this.tmv += errMv * (1 - Math.exp(-dt * 1.5));
+    // Beat clock with soft phase lock & Silence/Idle motion control
+    const quietBlackout = live && idleMode === 'blackout' && this.silence > 2.4;
+    const motionRate = (this.blackout || quietBlackout)
+      ? 0
+      : inSilenceIdle
+        ? (idleMode === 'static' ? 0 : idleMode === 'chill' ? 0.38 : 0.72)
+        : 1.0;
+    this.tb += dt * (this.bpm / 60) * (inSilenceIdle ? Math.max(0.35, motionRate) : 1.0);
+    if (motionRate > 0) {
+      this.tmv += dt * (this.bpm / 60) * motionRate;
+      if (!inSilenceIdle) {
+        const errMv = this.tb - this.tmv;
+        if (Math.abs(errMv) > 1.5) this.tmv = this.tb;
+        else this.tmv += errMv * (1 - Math.exp(-dt * 1.5));
+      }
+    }
     this.Lmv += (this.L - this.Lmv) * (1 - Math.exp(-dt / 4));
 
     this.beatPulse *= Math.exp(-dt * 7.0);
@@ -1064,19 +1239,19 @@ export class ShowEngine {
       else sv = ((this.tb % 8) >= 7 && frac(this.tb * 2) < 0.22) ? 1 : 0;
     }
     sv *= clamp(this.settings.strobeAmt * 1.8, 0, 1.5);
-    if (!this.settings.strobeEn && !this.holdStrobe) sv = 0;
+    if ((!this.settings.strobeEn || inSilenceIdle) && !this.holdStrobe) sv = 0;
     this.strobeVal = clamp(sv, 0, 1);
 
-    // Blackout / silence fade
-    const quiet = this.silence > 1.2 && live;
-    const btBlk = (this.blackout || quiet) ? 1 : 0;
-    this.black += (btBlk - this.black) * (1 - Math.exp(-dt * (this.blackout ? 14 : 3)));
+    // Blackout / silence fade (respects user idleMode so pauses never accidentally go dark)
+    const btBlk = (this.blackout || quietBlackout) ? 1 : 0;
+    this.black += (btBlk - this.black) * (1 - Math.exp(-dt * (this.blackout ? 14 : 2.5)));
 
     // Musical Phase classification (drives Wolfmix MK2 Auto-Presets!)
     let nextPhase = 'GROOVE';
     if (this.blackout || this.black > 0.85) nextPhase = 'BLACKOUT';
     else if (this.holdStrobe || this.strobeBurst > 0.2) nextPhase = 'STROBE';
     else if (this.holdBlinder || this.blinder > 0.65) nextPhase = 'BLINDER';
+    else if (inSilenceIdle && idleMode !== 'blackout') nextPhase = 'AMBIENT';
     else if (dropb < 16 && this.dropT < 12) nextPhase = 'DROP';
     else if (this.build > 0.25) nextPhase = 'BUILDUP';
     else if (this.inBreak || this.L < 0.36) nextPhase = 'CHILL';
@@ -1109,12 +1284,55 @@ export class ShowEngine {
 
   buildFrameState(dt = 0.016) {
     const pal = this.getPalette();
-    const cA = pal[0];
-    const cB = pal[1];
+    let cA = pal[0];
+    let cB = pal[1];
     const cT = pal[2];
     const cAcc = pal[3];
 
-    const kw = 1 - Math.exp(-dt * 4);
+    const idleMode = this.settings.idleMode || 'chill';
+    const idleColor = this.settings.idleColor || 'auto';
+    const ambientIdle = this.idleBlend > 0.25 && idleMode !== 'blackout';
+    const staticIdle = ambientIdle && idleMode === 'static';
+
+    const RAINBOW_COLS = [
+      [1.0, 0.0, 0.0],
+      [1.0, 0.48, 0.0],
+      [0.0, 0.32, 1.0],
+      [0.62, 0.0, 1.0],
+      [0.0, 0.85, 0.55],
+    ];
+    if (staticIdle) {
+      const STATIC_MOODS = [
+        [[1.0, 0.48, 0.04], [1.0, 0.78, 0.22]], // Warm Amber & Gold
+        [[0.0, 0.24, 1.0],  [0.0, 0.82, 1.0]],  // Deep Blue & Cyan
+        [[0.48, 0.0, 1.0],  [1.0, 0.0, 0.65]],  // Violet & Magenta
+        [[0.0, 0.75, 0.55], [0.0, 0.35, 1.0]],  // Emerald & Ocean
+        [[1.0, 0.0, 0.0],   [1.0, 0.45, 0.0]],  // Deep Red & Amber
+        [[0.15, 0.55, 1.0], [0.55, 0.15, 1.0]], // Ice Blue & Purple
+      ];
+      if (idleColor === 'auto') {
+        const segDur = 10.0;
+        const pos = this.idleTime / segDur;
+        const idx0 = Math.floor(pos) % STATIC_MOODS.length;
+        const idx1 = (idx0 + 1) % STATIC_MOODS.length;
+        const blend = sstep(0.65, 1.0, frac(pos));
+        cA = [0, 1, 2].map(j => STATIC_MOODS[idx0][0][j] * (1 - blend) + STATIC_MOODS[idx1][0][j] * blend);
+        cB = [0, 1, 2].map(j => STATIC_MOODS[idx0][1][j] * (1 - blend) + STATIC_MOODS[idx1][1][j] * blend);
+      } else if (idleColor === 'warm') {
+        cA = STATIC_MOODS[0][0]; cB = STATIC_MOODS[0][1];
+      } else if (idleColor === 'blue') {
+        cA = STATIC_MOODS[1][0]; cB = STATIC_MOODS[1][1];
+      } else if (idleColor === 'purple') {
+        cA = STATIC_MOODS[2][0]; cB = STATIC_MOODS[2][1];
+      } else if (idleColor === 'red') {
+        cA = STATIC_MOODS[4][0]; cB = STATIC_MOODS[4][1];
+      } else if (idleColor === 'rainbow') {
+        cA = RAINBOW_COLS[0]; cB = RAINBOW_COLS[2];
+      }
+      // 'palette' keeps current pal[0], pal[1]
+    }
+
+    const kw = 1 - Math.exp(-dt * (staticIdle ? 2.2 : 4));
     for (let j = 0; j < 3; j++) {
       this.cAS[j] += (cA[j] - this.cAS[j]) * kw;
       this.cBS[j] += (cB[j] - this.cBS[j]) * kw;
@@ -1122,10 +1340,12 @@ export class ShowEngine {
 
     const master = this.settings.intensity * (1 - this.black);
     const dropb = this.dropT * this.bpm / 60;
-    const dens = clamp(
-      Math.max(0.18 + 0.68 * Math.pow(this.L, 1.2), this.dropLvl * (1 - sstep(8, 24, dropb))),
-      0.14, 1.0
-    );
+    const dens = ambientIdle
+      ? 1.0
+      : clamp(
+          Math.max(0.34 + 0.62 * Math.pow(this.L, 1.15), this.dropLvl * (1 - sstep(8, 24, dropb))),
+          0.30, 1.0
+        );
 
     const n = this.fixtures.length;
     const states = new Array(n);
@@ -1159,11 +1379,21 @@ export class ShowEngine {
 
     // Generative 3D Pan + Tilt Movement Choreography (8 distinct patterns)
     const cfgMove = this.settings.movePattern;
-    const movePat = (typeof cfgMove === 'number' && cfgMove >= 0 && cfgMove < MOVE_PATTERNS.length)
+    let movePat = (typeof cfgMove === 'number' && cfgMove >= 0 && cfgMove < MOVE_PATTERNS.length)
       ? cfgMove
       : Math.floor(ih(this.look, 10) * MOVE_PATTERNS.length);
-    const mFreq = [0.125, 0.25, 0.25, 0.375][Math.floor(ih(this.look, 11) * 4)] * (this.Lmv < 0.38 ? 0.55 : 1.0);
-    const mAmp = clamp((0.42 + 0.52 * this.Lmv) * (0.7 + 0.3 * ih(this.look, 12)), 0.3, 0.96);
+    if (ambientIdle && idleMode === 'chill' && movePat === 6) {
+      movePat = 0; // Keep chill slow-demo smooth instead of snappy beat-step cues
+    }
+    const moveSpeed = clamp(Number(this.settings.moveSpeed ?? 0.6), 0.1, 2.0);
+    const moveSize = clamp(Number(this.settings.moveSize ?? 0.6), 0.0, 1.0);
+    // Hardware-friendly base frequencies (1 full cycle every 5..16 beats at 100% Tempo)
+    const mFreq = [0.0625, 0.125, 0.125, 0.1875][Math.floor(ih(this.look, 11) * 4)]
+      * (this.Lmv < 0.38 ? 0.6 : 1.0)
+      * moveSpeed;
+    const mAmp = clamp((0.42 + 0.52 * this.Lmv) * (0.7 + 0.3 * ih(this.look, 12)), 0.3, 0.96)
+      * moveSize
+      * (ambientIdle && idleMode === 'chill' ? 0.72 : 1.0);
     const chaseMode = Math.floor(ih(this.look, 15) * 4);
     const headChannels = [];
 
@@ -1196,7 +1426,12 @@ export class ShowEngine {
         let panOff = 0;  // -1 .. +1 (mirrored via mirrorSign for symmetric looks)
         let tiltOff = 0; // -1 .. +1
 
-        if (movePat === 0) {
+        if (staticIdle) {
+          // Calm symmetric static ambient fan across the room (no hectic motor movement!)
+          const normX = cnt > 1 ? (ord / (cnt - 1)) * 2 - 1 : 0;
+          panOff = normX * 0.42;
+          tiltOff = -0.18;
+        } else if (movePat === 0) {
           // 0: Circle (3D counter-rotating symmetric circles)
           const p = tCycle + pairPhase;
           panOff = Math.sin(p) * mAmp * mirrorSign;
@@ -1208,7 +1443,7 @@ export class ShowEngine {
           tiltOff = Math.sin(p * 2.0) * mAmp * 0.80;
         } else if (movePat === 2) {
           // 2: Tilt-Wave (heads ripple up/down across stage in a Mexican wave)
-          panOff = (symNorm * 0.35 - 0.18 + Math.sin(tCycle * 0.5) * 0.25) * mirrorSign;
+          panOff = (symNorm * 0.35 - 0.18 + Math.sin(tCycle * 0.5) * 0.25) * moveSize * mirrorSign;
           tiltOff = Math.sin(tCycle * 1.4 - wavePhase) * mAmp;
         } else if (movePat === 3) {
           // 3: Cross-Fan (outer heads cross inward while inner heads fan outward)
@@ -1230,8 +1465,8 @@ export class ShowEngine {
           panOff = breath * spreadPos * mAmp * mirrorSign;
           tiltOff = (0.35 - breath * 0.65) * mAmp;
         } else if (movePat === 6) {
-          // 6: Beat-Step Position Cues (snaps cleanly to 4 festival positions every 2 beats)
-          const cue = Math.floor(this.tb / 2) % 4;
+          // 6: Beat-Step Position Cues (snaps cleanly to 4 festival positions scaled by moveSpeed)
+          const cue = Math.floor(this.tmv * 0.25 * Math.max(0.25, moveSpeed)) % 4;
           const cues = [
             [0.65, -0.55],  // Wide high fan
             [-0.55, 0.35],  // Crossed into crowd
@@ -1250,10 +1485,13 @@ export class ShowEngine {
 
         const targetPan = clamp(0.5 + panOff * 0.45, 0.04, 0.96);
         const targetTilt = clamp(0.5 + tiltOff * 0.44, 0.06, 0.94);
-        const targetAng = f.a * D2R + panOff * 0.76;
+        const visSign = Math.sin(f.a * D2R) > 0 ? -1 : 1;
+        const targetAng = f.a * D2R + panOff * 0.76 * visSign;
 
         if (this.angS[i] === 0) this.angS[i] = targetAng;
-        const motorK = movePat === 6 ? (1 - Math.exp(-dt * 18)) : ka;
+        const motorK = staticIdle
+          ? (1 - Math.exp(-dt * 2.5))
+          : (movePat === 6 ? (1 - Math.exp(-dt * 18)) : ka);
         this.angS[i] += (targetAng - this.angS[i]) * motorK;
         this.panS[i] += (targetPan - this.panS[i]) * motorK;
         this.tiltS[i] += (targetTilt - this.tiltS[i]) * motorK;
@@ -1261,21 +1499,31 @@ export class ShowEngine {
         pan = this.panS[i];
         tilt = this.tiltS[i];
 
-        // Symmetric rhythmic dimmer pulse (never breaks left/right mirror!)
-        let dim = 0.38 + 0.62 * this.L;
-        if (chaseMode === 1) dim *= 0.35 + 0.65 * this.beatPulse;
-        else if (chaseMode === 2) dim *= ((Math.floor(this.tb * 2) + pRank) % 2 === 0) ? 1.0 : 0.28;
-        else if (chaseMode === 3) dim *= 0.5 + 0.5 * Math.sin(this.tb * PI + symNorm * PI);
-        if (this.build > 0.1) dim = 0.30 + 0.70 * this.build;
-        if (dropb < 8) dim = Math.max(dim, 0.92);
+        // Symmetric rhythmic dimmer pulse (keeps healthy floor & calm glow during pauses!)
+        let dim = 0.48 + 0.52 * this.L;
+        if (staticIdle) {
+          dim = 0.74;
+        } else if (ambientIdle) {
+          dim = 0.56 + 0.28 * this.L;
+        } else {
+          if (chaseMode === 1) dim *= 0.48 + 0.52 * this.beatPulse;
+          else if (chaseMode === 2) dim *= ((Math.floor(this.tb * 2) + pRank) % 2 === 0) ? 1.0 : 0.48;
+          else if (chaseMode === 3) dim *= 0.58 + 0.42 * Math.sin(this.tb * PI + symNorm * PI);
+          if (this.build > 0.1) dim = 0.35 + 0.65 * this.build;
+          if (dropb < 8) dim = Math.max(dim, 0.92);
+        }
         inten = dim * master;
 
         // Guaranteed symmetric color assignment: outer pair = A, inner pair = B (3rd color accent on hats/spots)
-        col = (pRank % 2 === 0) ? this.cAS : this.cBS;
-        if (this.settings.palette === -2 && this.settings.customColorCount === 3 && this.hatPulse > 0.45 && pRank === 1) {
-          col = cAcc;
-        } else if (f.t === 9 && this.hatPulse > 0.4) {
-          col = cAcc;
+        if (staticIdle && idleColor === 'rainbow') {
+          col = RAINBOW_COLS[ord % RAINBOW_COLS.length];
+        } else {
+          col = (pRank % 2 === 0) ? this.cAS : this.cBS;
+          if (!ambientIdle && this.settings.palette === -2 && this.settings.customColorCount === 3 && this.hatPulse > 0.45 && pRank === 1) {
+            col = cAcc;
+          } else if (!ambientIdle && f.t === 9 && this.hatPulse > 0.4) {
+            col = cAcc;
+          }
         }
 
         sumHeads += inten;
@@ -1292,10 +1540,17 @@ export class ShowEngine {
         });
       } else if (f.t === 1 || f.t === 8) {
         // Wash / Front PAR (guaranteed symmetric pair coloring!)
-        const pulse = 0.35 + 0.45 * this.bass + 0.25 * this.beatPulse;
-        inten = pulse * (0.4 + 0.6 * this.L) * master;
-        col = (pRank % 2 === 0) ? this.cAS : this.cBS;
-        if (this.settings.palette === -2 && this.settings.customColorCount === 3 && pRank === 1) col = cT;
+        if (staticIdle) {
+          inten = 0.68 * master;
+          col = idleColor === 'rainbow'
+            ? RAINBOW_COLS[ord % RAINBOW_COLS.length]
+            : ((pRank % 2 === 0) ? this.cAS : this.cBS);
+        } else {
+          const pulse = 0.48 + 0.35 * this.bass + 0.20 * this.beatPulse;
+          inten = pulse * (0.50 + 0.50 * this.L) * master;
+          col = (pRank % 2 === 0) ? this.cAS : this.cBS;
+          if (this.settings.palette === -2 && this.settings.customColorCount === 3 && pRank === 1) col = cT;
+        }
         sumWash += inten;
         cntWash++;
       } else if (f.t === 2) {
@@ -1344,9 +1599,9 @@ export class ShowEngine {
         col = WHITE;
       }
 
-      // Density gating (guaranteed symmetric by pairRank — mirror partners ALWAYS turn on/off together!)
+      // Density gating (never turns off outer pair pRank === 0 or any fixture during Ambient/Idle!)
       let gate = 1.0;
-      const bypassGate = f.t === 5 || f.t === 6 || f.t === 7 || f.t === 10 || f.t === 11 || f.t === 2 || (f.t === 12 && (this.blinder > 0.1 || this.build > 0.3));
+      const bypassGate = ambientIdle || pRank === 0 || f.t === 5 || f.t === 6 || f.t === 7 || f.t === 10 || f.t === 11 || f.t === 2 || (f.t === 12 && (this.blinder > 0.1 || this.build > 0.3));
       if (!bypassGate) {
         if (dens < 0.85 && ih(this.look, 300 + f.t * 17 + pRank) > dens + 0.15) {
           gate = 0.0;
@@ -1413,6 +1668,9 @@ export class ShowEngine {
       ball: this.ball,
       black: this.black,
       blackout: this.blackout,
+      ambientIdle,
+      staticIdle,
+      idleColor,
       look: this.look,
       song: this.song,
       movePattern: movePat,
@@ -1432,6 +1690,224 @@ export class ShowEngine {
         pan: avgPan,
         tilt: avgTilt,
       },
+      settings: this.settings,
+      states,
+    };
+  }
+
+  buildStandbyFrame() {
+    const n = this.fixtures.length;
+    const states = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const f = this.fixtures[i];
+      states[i] = {
+        id: f.id,
+        ang: (f.a || 90) * D2R,
+        pan: 0.5,
+        tilt: 0.5,
+        inten: 0,
+        col: [0, 0, 0],
+      };
+    }
+    return {
+      standby: true,
+      time: this.time,
+      tb: this.tb,
+      bpm: this.bpm,
+      beatNo: this.beatNo,
+      beatPulse: 0,
+      L: 0,
+      bass: 0,
+      mid: 0,
+      high: 0,
+      rms: 0,
+      bands: new Array(NB).fill(0),
+      build: 0,
+      dropT: 99,
+      inBreak: false,
+      blinder: 0,
+      strobeVal: 0,
+      co2: 0,
+      fire: 0,
+      spark: 0,
+      ball: 0,
+      black: 1,
+      blackout: true,
+      look: this.look,
+      song: this.song,
+      movePattern: 0,
+      movePatternName: 'Standby',
+      phaseLabel: 'STANDBY',
+      cA: [0.3, 0.3, 0.35],
+      cB: [0.2, 0.2, 0.25],
+      cAcc: [1, 1, 1],
+      master: 0,
+      headChannels: [],
+      groups: { master: 0, heads: 0, wash: 0, bars: 0, strobe: 0, pan: 0.5, tilt: 0.5 },
+      settings: this.settings,
+      states,
+    };
+  }
+
+  buildTestSceneFrame(sceneId) {
+    const n = this.fixtures.length;
+    const states = new Array(n);
+    const master = this.blackout ? 0 : clamp(this.settings.intensity ?? 1, 0, 1.2);
+
+    // Group fixtures left-to-right per visual category so Fan / Cross / Color-ID are 100% deterministic
+    const byType = new Map();
+    for (let i = 0; i < n; i++) {
+      const grpKey = (this.fixtures[i].t === 0 || this.fixtures[i].t === 9) ? 'mh' : String(this.fixtures[i].t);
+      if (!byType.has(grpKey)) byType.set(grpKey, []);
+      byType.get(grpKey).push(i);
+    }
+    const orderInGroup = new Int32Array(n);
+    const groupSize = new Int32Array(n);
+    for (const [, indices] of byType.entries()) {
+      indices.sort((a, b) => this.fixtures[a].x - this.fixtures[b].x || a - b);
+      for (let k = 0; k < indices.length; k++) {
+        orderInGroup[indices[k]] = k;
+        groupSize[indices[k]] = indices.length;
+      }
+    }
+
+    const ID_COLORS = [
+      [1.0, 0.0, 0.0], // #1 Pure Red
+      [0.0, 1.0, 0.0], // #2 Pure Green
+      [0.0, 0.0, 1.0], // #3 Pure Blue
+      [1.0, 1.0, 1.0], // #4 Pure White
+      [1.0, 0.9, 0.0], // #5 Yellow
+      [1.0, 0.0, 1.0], // #6 Magenta
+      [0.0, 1.0, 1.0], // #7 Cyan
+    ];
+
+    let zoomOverride = 0.5;
+    let cA = WARM;
+    let cB = COLD;
+    if (sceneId === 'fan') { cA = [1.0, 0.0, 0.0]; cB = [0.0, 0.0, 1.0]; zoomOverride = 0.35; }
+    else if (sceneId === 'cross') { cA = [1.0, 0.55, 0.0]; cB = COLD; zoomOverride = 0.25; }
+    else if (sceneId === 'high') { cA = COLD; cB = COLD; zoomOverride = 0.15; }
+    else if (sceneId === 'crowd') { cA = WARM; cB = WARM; zoomOverride = 0.85; }
+    else if (sceneId === 'colors') { cA = [1.0, 0.0, 0.0]; cB = [0.0, 0.0, 1.0]; zoomOverride = 0.5; }
+
+    for (let i = 0; i < n; i++) {
+      const f = this.fixtures[i];
+      const ord = orderInGroup[i];
+      const cnt = Math.max(1, groupSize[i]);
+      const normX = cnt > 1 ? (ord / (cnt - 1)) * 2 - 1 : 0; // -1 (far left) .. +1 (far right)
+      const isRight = cnt > 1 ? ord >= cnt / 2 : false;
+      const visSign = Math.sin((f.a || 90) * D2R) > 0 ? -1 : 1;
+
+      let pan = 0.5;
+      let tilt = 0.5;
+      let inten = 0.75 * master;
+      let col = WARM;
+
+      if (f.t === 0 || f.t === 9) {
+        if (sceneId === 'center') {
+          pan = 0.5;
+          tilt = 0.5;
+          col = WARM;
+          inten = 0.82 * master;
+        } else if (sceneId === 'fan') {
+          // Far-left aims left (pan 0.18), far-right aims right (pan 0.82)
+          pan = clamp(0.5 + normX * 0.34, 0.08, 0.92);
+          tilt = 0.35;
+          col = isRight ? [0.0, 0.0, 1.0] : [1.0, 0.0, 0.0];
+          inten = 0.90 * master;
+        } else if (sceneId === 'cross') {
+          // Left heads aim right (pan 0.72), right heads aim left (pan 0.28)
+          pan = clamp(0.5 - normX * 0.32, 0.08, 0.92);
+          tilt = 0.45;
+          col = isRight ? COLD : [1.0, 0.55, 0.0];
+          inten = 0.90 * master;
+        } else if (sceneId === 'high') {
+          pan = 0.5;
+          tilt = 0.12;
+          col = COLD;
+          inten = 0.88 * master;
+        } else if (sceneId === 'crowd') {
+          pan = clamp(0.5 + normX * 0.18, 0.2, 0.8);
+          tilt = 0.78;
+          col = WARM;
+          inten = 0.85 * master;
+        } else if (sceneId === 'colors') {
+          pan = 0.5;
+          tilt = 0.5;
+          col = ID_COLORS[ord % ID_COLORS.length];
+          inten = 0.95 * master;
+        }
+      } else if (f.t === 1 || f.t === 8 || f.t === 4 || f.t === 13) {
+        inten = 0.55 * master;
+        if (sceneId === 'fan') col = isRight ? [0.12, 0.45, 1.0] : [1.0, 0.12, 0.12];
+        else if (sceneId === 'colors') col = ID_COLORS[ord % ID_COLORS.length];
+        else col = cA;
+      } else if (f.t === 5 || f.t === 12) {
+        inten = (sceneId === 'colors' || sceneId === 'crowd') ? 0.35 * master : 0;
+        col = WARM;
+      } else {
+        inten = 0;
+        col = WHITE;
+      }
+
+      if (Number.isFinite(f.dimLimit) && f.dimLimit < 100) {
+        inten *= clamp(f.dimLimit / 100, 0.1, 1.0);
+      }
+
+      const panOff = (pan - 0.5) * 2;
+      const ang = (f.a || 90) * D2R + panOff * 0.76 * visSign;
+      this.panS[i] = pan;
+      this.tiltS[i] = tilt;
+      this.angS[i] = ang;
+
+      states[i] = {
+        id: f.id,
+        ang,
+        pan,
+        tilt,
+        inten: clamp(inten, 0, 1),
+        col: [...col],
+      };
+    }
+
+    const sceneMeta = TEST_SCENES.find(s => s.id === sceneId);
+    return {
+      standby: false,
+      testScene: sceneId,
+      zoomOverride,
+      time: this.time,
+      tb: this.tb,
+      bpm: this.bpm,
+      beatNo: this.beatNo,
+      beatPulse: 0,
+      L: 0.5,
+      bass: 0,
+      mid: 0,
+      high: 0,
+      rms: 0,
+      bands: new Array(NB).fill(0),
+      build: 0,
+      dropT: 99,
+      inBreak: false,
+      blinder: (sceneId === 'colors' || sceneId === 'crowd') ? 0.3 : 0,
+      strobeVal: 0,
+      co2: 0,
+      fire: 0,
+      spark: 0,
+      ball: 0,
+      black: this.blackout ? 1 : 0,
+      blackout: this.blackout,
+      look: 0,
+      song: 0,
+      movePattern: 0,
+      movePatternName: `Test: ${sceneMeta ? sceneMeta.label : sceneId}`,
+      phaseLabel: 'TEST',
+      cA: [...cA],
+      cB: [...cB],
+      cAcc: [...WHITE],
+      master,
+      headChannels: [],
+      groups: { master, heads: 0.8 * master, wash: 0.5 * master, bars: 0.5 * master, strobe: 0, pan: 0.5, tilt: 0.5 },
       settings: this.settings,
       states,
     };

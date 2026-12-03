@@ -8,15 +8,16 @@ Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekord
 
 ## Features
 
-- **Unified Stage = DMX Modell:** Jedes platzierte Fixture auf der virtuellen Bühne ist direkt mit seinem DMX-Profil, seiner Startadresse, Universe, Farbgruppe sowie individuellen **Pan/Tilt-Limits (Min/Max %)**, **Invert Pan/Tilt** und **Dimmer-Limit** verknüpft — was du auf der Bühne siehst, geht 1:1 per DMX raus.
+- **Unified Stage = DMX Modell & 2-Spalten-FOH-Editor (`LIVE | EDITOR`):** Jedes platzierte Fixture auf der virtuellen Bühne ist direkt mit seinem DMX-Profil, seiner Startadresse, Universe, Farbgruppe sowie individuellen **Pan/Tilt-Limits (Min/Max %)**, **Aufstellungs-Presets (Stehend / Hängend)**, **Invert Pan/Tilt** und **Dimmer-Limit** verknüpft — inklusive Drag & Drop aus der Bibliothek, Symmetrie-Spiegelung (`L ↔ R`), Auto-Patch, Undo und **festen Testbühnenbildern** (`Mitte`, `Fächer`, `Kreuz`, `Hoch`, `Publikum`, `Farb-ID`) zum Ausrichten.
+- **Standby & Pause-/Ambient-Modi („Bei Stille / Pause“):** Startet sauber im **Standby** (kein DMX-Signal bis zum Klick auf *Show starten* — ideal zum Patchen). Bei Musikpausen oder zwischen Songs wählst du zwischen *Ruhiges Zufallsprogramm (Slow Demo)*, *Letztes Programm weiterlaufen*, *Statisches Ambiente (mit Farbwechsel oder festen Farben)* oder *Ausblenden*.
 - **Custom Fixture Builder + OFL / QLC+ Importer:**
-  - Beliebige eigene Lampen per Kanal-Editor anlegen (25 Kanal-Rollen inkl. 16-bit Pan/Tilt/Dimmer Fine, RGBWAUV, Strobe, Speed, Color Wheel, Gobo, Multi-Segment Bars, Halogen-Blinder mit Pre-Heat, Laser, Nebel, Fixwerte).
+  - Beliebige eigene Lampen per Kanal-Editor anlegen (27 Kanal-Rollen inkl. 16-bit Pan/Tilt/Dimmer Fine, RGBWAUV, **Zoom/Focus**, Strobe, Speed, Color Wheel, Gobo, Multi-Segment Bars & **3-Ring RGBW Moving Heads** wie UP-MH1915 15ch/23ch, Halogen-Blinder mit Pre-Heat, Laser, Nebel, Fixwerte).
   - **Open Fixture Library (`.json`)** & **QLC+ (`.qxf`)** Fixture-Definitionen direkt im Browser importieren inkl. Modus-Auswahl und Kanal-Vorschau.
-  - Automatische **DMX-Adress-Kollisionsprüfung** + „Frei“-Button für die nächste freie Startadresse + **2s Locate/Test-Flash** pro Lampe.
+  - Automatische **DMX-Adress-Kollisionsprüfung** + „Frei“-Button für die nächste freie Startadresse + **2s Locate/Test-Flash** & **Pan/Tilt Test-Pose** pro Lampe.
 - **Show Export & Import (`.taktlux.json`):** Komplettes Rig, benutzerdefinierte Fixtures, DMX-Patch, Farben & Hardware-Einstellungen als einzelne Datei sichern und auf einem anderen Rechner wiederherstellen.
 - **Hintergrund-stabiler 40-Hz Web-Worker-Ticker:** DMX512, MIDI, OS2L und das Beamer-Visual laufen unterbrechungsfrei weiter, auch wenn das Browser-Fenster hinter deiner DJ-Software im Hintergrund liegt.
-- **3D-Bewegungsmuster & Symmetrie:** 8 echte Pan+Tilt-Choreografien (Kreis, Acht, Tilt-Welle, Cross-Fan, Diamant, Fan-Breathe, Beat-Step-Cues, Hall-Sweep) mit sauberer Links/Rechts-Spiegelsymmetrie.
-- **Live 1–3 Farben Mixer & Automatischer Songwechsel:** Wähle 1, 2 oder 3 individuelle Live-Farben oder lass die Automatik beim Track-Wechsel neue Paletten & Looks wählen.
+- **3D-Bewegungsmuster, Tempo & Radius:** 8 echte Pan+Tilt-Choreografien (Kreis, Acht, Tilt-Welle, Cross-Fan, Diamant, Fan-Breathe, Beat-Step-Cues, Hall-Sweep) mit Live-Reglern für **MH Tempo** und **MH Radius / Umfang**, verzögerungsfreier Motorsteuerung und sauberer Links/Rechts-Spiegelsymmetrie.
+- **Live 1–3 Farben Mixer & Reine RGBW-Farben:** Wähle 1, 2 oder 3 individuelle Live-Farben oder lass die Automatik beim Track-Wechsel neue Paletten wählen — mit sättigungsbewusstem Weißkanal (reines Rot/Blau/Grün bleibt ohne Rosa-Stich).
 - **Hardware-Schutz:** LED-Strobe blitzt reinweiß, während klassische **Halogen-Blinder** automatisch mit 6 % Vorheizung (Pre-Heat) und 85 % Lampenschutz ohne Strobo-Geflacker angesteuert werden.
 - **Cross-Platform & Netzwerk-DMX:** USB-DMX auf **Windows** (Zero-Dependency `kernel32.dll`) sowie **macOS & Linux** (`pyserial`), natives **Art-Net UDP** (Port 6454) und **sACN / ANSI E1.31 UDP** (Multicast & Unicast, Port 5568).
 - **DE / EN Oberfläche:** Direkter `DE | EN` Sprachumschalter in der Topbar (gespeichert in `localStorage`).

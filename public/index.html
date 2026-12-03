@@ -7,47 +7,78 @@
   <title>TAKTLUX — DJ Light & Visual Controller (DMX / Wolfmix / Visuals)</title>
   <link rel="stylesheet" href="/css/app.css">
 </head>
-<body>
+<body data-mode="live">
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-title">TAKTLUX</div>
-      <div class="brand-sub">DMX / VISUAL FOH</div>
+    <div class="brand-nav-group">
+      <div class="brand">
+        <div class="brand-title">TAKTLUX</div>
+      </div>
+
+      <nav class="mode-nav" aria-label="Arbeitsbereich">
+        <button type="button" class="mode-nav-btn" data-mode="live" aria-current="page" data-i18n="nav.live">LIVE</button>
+        <button type="button" class="mode-nav-btn" data-mode="editor" data-i18n="nav.editor">EDITOR</button>
+      </nav>
     </div>
 
     <div class="top-controls">
-      <div class="bpm-box" aria-label="Tempo-Steuerung">
-        <span class="beat-led" id="beatLed"></span>
-        <span class="bpm-val" id="bpmVal">128.0</span>
-        <span style="font-size:11px;color:var(--text-dim)">BPM</span>
-        <button type="button" class="btn-sm" id="tapBtn" title="Taste T">TAP</button>
-        <button type="button" class="btn-sm" id="halfBpmBtn">½</button>
-        <button type="button" class="btn-sm" id="dblBpmBtn">2×</button>
-        <button type="button" class="btn-sm" id="lockBpmBtn" title="BPM einfrieren">Lock</button>
+      <div class="top-live-group">
+        <button type="button" class="btn-run" id="showRunBtn" aria-pressed="false" data-i18n="top.show_start" title="Show starten / stoppen (im Stopp-Modus wird kein Show-DMX gesendet)">▶ Show starten</button>
+        <div class="bpm-box" aria-label="Tempo-Steuerung">
+          <span class="beat-led" id="beatLed"></span>
+          <span class="bpm-val" id="bpmVal">128.0</span>
+          <span class="bpm-unit">BPM</span>
+          <button type="button" class="btn-sm" id="tapBtn" title="Taste T">TAP</button>
+          <button type="button" class="btn-sm" id="halfBpmBtn">½</button>
+          <button type="button" class="btn-sm" id="dblBpmBtn">2×</button>
+          <button type="button" class="btn-sm" id="lockBpmBtn" title="BPM einfrieren">Lock</button>
+        </div>
+
+        <div class="phase-badge" id="phaseBadge" data-phase="STANDBY">STANDBY</div>
+        <button type="button" class="btn-sm" id="openVisualBtn" data-i18n="top.virtual_stage" title="Virtuelle Festival-Bühne mit Lampen & Publikum">Bühne</button>
+        <button type="button" class="btn-sm" id="copyObsBtn" data-i18n="top.beamer_url" title="Beamer-Visual URL für OBS Browser-Quelle kopieren">URL</button>
       </div>
 
-      <div class="phase-badge" id="phaseBadge" data-phase="GROOVE">GROOVE</div>
-
-      <button type="button" class="btn-primary" id="openBackdropBtn" data-i18n="top.backdrop" title="Reines Vollbild-Visual für Beamer / LED-Wand">Beamer-Visual (LED-Wand)</button>
-      <button type="button" class="btn-sm" id="openVisualBtn" data-i18n="top.virtual_stage" title="Virtuelle Festival-Bühne mit Lampen & Publikum">Virtuelle Bühne</button>
-      <button type="button" class="btn-sm" id="copyObsBtn" data-i18n="top.beamer_url" title="Beamer-Visual URL für OBS Browser-Quelle kopieren">Beamer-URL</button>
-      <button type="button" class="btn-accent btn-sm" id="openGuideBtn" data-i18n="top.guide">Setup-Guide</button>
-      <button type="button" class="btn-sm" id="langToggleBtn" title="Sprache wechseln / Switch language (DE / EN)">DE / EN</button>
+      <button type="button" class="btn-primary btn-sm" id="openBackdropBtn" data-i18n="top.backdrop" title="Reines Vollbild-Visual für Beamer / LED-Wand">Beamer-Visual</button>
+      <button type="button" class="btn-sm" id="openGuideBtn" data-i18n="top.guide">Guide</button>
+      <button type="button" class="btn-sm" id="langToggleBtn" title="Sprache wechseln / Switch language (DE / EN)">DE | EN</button>
     </div>
   </header>
 
-  <main class="workspace">
-    <!-- Left Column: Clean Live Stage Monitor + Audio Spectrum -->
+  <main class="workspace" id="workspace" data-mode="live">
+    <!-- LEFT COLUMN: Big Stage Monitor (shared cleanly by LIVE & EDITOR) -->
     <section class="stage-col">
-      <div class="card" style="padding:12px">
-        <div class="stage-wrap">
+      <!-- Slim Editor Bar (EDITOR mode only) -->
+      <div class="card editor-top-bar">
+        <div class="editor-bar-left">
+          <select id="edRigPresetSelect" class="rig-select" aria-label="Rig-Preset auswählen"></select>
+          <button type="button" class="btn-sm" id="edSaveRigBtn" data-i18n="setup.save_rig">Speichern</button>
+          <button type="button" class="btn-sm" id="edDeleteRigBtn" data-i18n="setup.delete" hidden>Löschen</button>
+          <button type="button" class="btn-sm" id="edEmptyRigBtn" data-i18n="ed.empty_rig" title="Alle Lampen entfernen und neu starten">Leeres Rig</button>
+        </div>
+
+        <div class="editor-toolbar" id="editorToolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Bühnen-Werkzeuge" aria-controls="previewCanvas">
+          <div role="group" aria-label="Ansicht">
+            <button type="button" class="btn-sm" id="edToggleGrid" aria-pressed="true" data-i18n="ed.snap_grid" title="Raster & Magnet-Ausrichtung ein/aus">Raster</button>
+            <button type="button" class="btn-sm" id="edToggleSym" aria-pressed="true" data-i18n="ed.symmetry" title="Mittellinie (50%) anzeigen">Mitte</button>
+            <button type="button" class="btn-sm" id="edToggleSetupLight" aria-pressed="true" data-i18n="ed.setup_light" title="Ruhige Vorschau ohne Flackern">Ruhig</button>
+          </div>
+          <span role="separator" aria-orientation="vertical"></span>
+          <div role="group" aria-label="Verlauf">
+            <button type="button" class="btn-sm" id="edUndoBtn" aria-disabled="true" data-i18n="ed.undo" title="Rückgängig (Strg+Z)">Undo</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Stage Canvas Card -->
+      <div class="card stage-card">
+        <div class="stage-wrap" id="stageDropZone">
           <canvas id="previewCanvas" width="1280" height="720"></canvas>
           <div class="stage-overlay-bar">
             <span class="stage-chip" id="previewStatus">Demo 128 BPM • Visual-Clients: 0</span>
-            <span class="stage-chip" id="editHintChip" data-i18n="stage.edit_hint" hidden>Edit-Modus: Ziehen = Verschieben • Rechtsklick = Neu/Löschen • Rad = Drehen</span>
           </div>
         </div>
 
-        <div class="spectrum-wrap">
+        <div class="spectrum-wrap live-only-block">
           <div class="spectrum-bars" id="spectrumBars" aria-label="16-Band Audio-Spektrum"></div>
           <div class="meter-stack">
             <div class="meter-row">
@@ -66,8 +97,43 @@
         </div>
       </div>
 
-      <!-- Compact Live Sliders directly beneath the Stage Monitor -->
-      <div class="card">
+      <!-- Fixed Test Stage Scenes Bar (EDITOR mode only — works even when Show is stopped!) -->
+      <div class="card editor-test-bar">
+        <span class="test-bar-label" data-i18n="ed.test_scenes_label">Testbild:</span>
+        <div class="test-scenes-group" id="testScenesBar" role="group" aria-label="Fixe Test-Bühnenbilder">
+          <button type="button" class="btn-sm" data-test-scene="off" aria-pressed="true" data-i18n="ed.ts_off">Aus</button>
+          <button type="button" class="btn-sm" data-test-scene="center" aria-pressed="false" data-i18n="ed.ts_center">Mitte</button>
+          <button type="button" class="btn-sm" data-test-scene="fan" aria-pressed="false" data-i18n="ed.ts_fan">Fächer</button>
+          <button type="button" class="btn-sm" data-test-scene="cross" aria-pressed="false" data-i18n="ed.ts_cross">Kreuz</button>
+          <button type="button" class="btn-sm" data-test-scene="high" aria-pressed="false" data-i18n="ed.ts_high">Hoch</button>
+          <button type="button" class="btn-sm" data-test-scene="crowd" aria-pressed="false" data-i18n="ed.ts_crowd">Publikum</button>
+          <button type="button" class="btn-sm" data-test-scene="colors" aria-pressed="false" data-i18n="ed.ts_colors">Farb-ID</button>
+        </div>
+      </div>
+
+      <!-- Clean Selected-Fixture Action Strip (EDITOR mode only) -->
+      <div class="card editor-selection-bar">
+        <div class="sel-bar-idle" id="edSelIdle" data-i18n="ed.stage_tip">
+          Lampe anklicken zum Verschieben &amp; Ausrichten — oder rechts in der Bibliothek neue Lampen hinzufügen.
+        </div>
+        <div class="sel-bar-active" id="edSelActive" hidden>
+          <div class="sel-bar-info">
+            <strong id="edSelName">Fixture</strong>
+            <span class="badge-mono" id="edSelAddr">DMX 1–8</span>
+          </div>
+          <div class="row-inline">
+            <button type="button" class="btn-sm" id="edLocateBtn" data-i18n="insp.test_flash">Test-Flash</button>
+            <button type="button" class="btn-sm" id="edMirrorBtn" data-i18n="ed.mirror_lr" title="Gespiegeltes Gegenstück auf der anderen Bühnenseite erstellen">Spiegeln L↔R</button>
+            <button type="button" class="btn-sm" id="edDupBtn" data-i18n="ed.duplicate" title="Duplizieren (Strg+D)">Duplizieren</button>
+            <button type="button" class="btn-sm" id="edAlignYBtn" data-i18n="ed.align_y" title="Alle Lampen dieses Typs auf gleiche Höhe setzen">Reihe</button>
+            <button type="button" class="btn-sm" id="edDistributeBtn" data-i18n="ed.distribute_x" title="Gleichmäßig symmetrisch verteilen">Verteilen</button>
+            <button type="button" class="btn-sm btn-danger-subtle" id="edDeleteFxBtn" data-i18n="ed.delete_fx" title="Entfernen (Entf)">Entfernen</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Live Sliders directly beneath the Stage Monitor (LIVE mode only) -->
+      <div class="card live-only-block">
         <div class="card-header">
           <h2 class="card-title" data-i18n="live.output_title">Live Output &amp; LED-Wand</h2>
           <span style="font-size:12px;color:var(--text-dim)" id="audioModeLabel">Modus: Demo-Show</span>
@@ -91,11 +157,277 @@
             <span style="color:var(--text-dim);min-width:132px" data-i18n="live.move_label">MH Bewegung:</span>
             <select id="movePatternSelect" style="flex:1" aria-label="Moving Head Bewegungs-Figur"></select>
           </label>
+          <label class="slider-row">
+            <span data-i18n="live.move_speed">MH Tempo</span>
+            <input type="range" id="slMoveSpeed" min="10" max="200" value="60">
+            <output id="outMoveSpeed">60%</output>
+          </label>
+          <label class="slider-row">
+            <span data-i18n="live.move_size">MH Radius / Umfang</span>
+            <input type="range" id="slMoveSize" min="0" max="100" value="60">
+            <output id="outMoveSize">60%</output>
+          </label>
+          <label class="row-inline" style="font-size:13px">
+            <span style="color:var(--text-dim);min-width:132px" data-i18n="live.idle_mode_label">Bei Stille / Pause:</span>
+            <select id="idleModeSelect" style="flex:1" aria-label="Verhalten bei Stille oder Musikpause"></select>
+          </label>
+          <label class="row-inline" id="idleColorRow" style="font-size:13px;display:none">
+            <span style="color:var(--text-dim);min-width:132px" data-i18n="live.idle_color_label">Pause-Farben:</span>
+            <select id="idleColorSelect" style="flex:1" aria-label="Farben im statischen Pause-Modus"></select>
+          </label>
         </div>
       </div>
     </section>
 
-    <!-- Right Column: 4-Tab Control Console -->
+    <!-- RIGHT COLUMN (EDITOR MODE): Spacious 3-Tab Panel (Bibliothek | Inspector | DMX-Patch) -->
+    <aside class="editor-panel-col" aria-label="Rig & Fixture Editor">
+      <div class="tab-bar editor-tab-bar" role="tablist" aria-label="Editor-Bereiche">
+        <button type="button" class="tab-btn ed-tab-btn" role="tab" aria-selected="true" data-edtab="library" data-i18n="ed.tab_library">Bibliothek</button>
+        <button type="button" class="tab-btn ed-tab-btn" role="tab" aria-selected="false" data-edtab="inspector" data-i18n="ed.tab_inspector">Inspector</button>
+        <button type="button" class="tab-btn ed-tab-btn" role="tab" aria-selected="false" data-edtab="patch" id="edTabPatchBtn" data-i18n="ed.tab_patch">DMX-Patch</button>
+      </div>
+
+      <!-- EDITOR TAB 1: Fixture Library Explorer -->
+      <div class="ed-tab-pane active" id="edtab-library">
+        <div class="card explorer-card">
+          <div class="card-header" style="margin-bottom:4px">
+            <h2 class="card-title" data-i18n="ed.explorer_title">Fixture-Bibliothek</h2>
+            <span class="badge-mono" id="explorerCount">0</span>
+          </div>
+
+          <input type="search" id="explorerSearch" class="explorer-search" data-i18n-placeholder="ed.search_ph" placeholder="Suchen (z. B. Moving Head, PAR, KLS, 8ch)..." aria-label="Fixture-Bibliothek durchsuchen">
+
+          <div class="explorer-cats" id="explorerCats" role="group" aria-label="Kategorie filtern">
+            <button type="button" class="cat-chip active" data-cat="all" data-i18n="ed.cat_all">Alle</button>
+            <button type="button" class="cat-chip" data-cat="head" data-i18n="ed.cat_head">Heads</button>
+            <button type="button" class="cat-chip" data-cat="wash" data-i18n="ed.cat_wash">Wash / PAR</button>
+            <button type="button" class="cat-chip" data-cat="bars" data-i18n="ed.cat_bars">Bars</button>
+            <button type="button" class="cat-chip" data-cat="strobe" data-i18n="ed.cat_strobe">Strobe / FX</button>
+            <button type="button" class="cat-chip" data-cat="custom" data-i18n="ed.cat_custom">Eigene</button>
+          </div>
+
+          <div class="explorer-list" id="explorerList"></div>
+
+          <div class="explorer-footer">
+            <button type="button" class="btn-primary" id="openBuilderBtn" data-i18n="ed.new_fixture_btn">+ Eigenes Fixture</button>
+            <button type="button" id="openImportBtn" data-i18n="ed.import_ofl_btn">OFL / QLC+ Import</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- EDITOR TAB 2: Spacious Fixture Inspector -->
+      <div class="ed-tab-pane" id="edtab-inspector">
+        <div class="card inspector-empty-card" id="fixtureInspectorEmpty">
+          <h2 class="card-title" style="margin-bottom:8px" data-i18n="ed.insp_empty_title">Keine Lampe ausgewählt</h2>
+          <p class="muted-copy" data-i18n="ed.insp_empty_desc">
+            Klicke links auf eine Lampe auf der Bühne, um DMX-Adresse, Profil, Ausrichtung und Limits einzustellen.
+          </p>
+          <div class="rig-stats-grid" id="rigStatsBox"></div>
+          <div class="row-inline" style="margin-top:14px">
+            <button type="button" class="btn-primary" id="inspEmptyGoLibraryBtn" data-i18n="ed.go_library">+ Lampe aus Bibliothek</button>
+          </div>
+        </div>
+
+        <div class="card inspector-panel-card" id="fixtureInspector" hidden>
+          <div class="card-header" style="margin-bottom:4px">
+            <h2 class="card-title" id="inspHeaderTitle">Ausgewählte Lampe</h2>
+            <button type="button" class="btn-sm" id="inspLocateBtn" data-i18n="insp.test_flash">Test-Flash</button>
+          </div>
+
+          <!-- Core Essentials (Always clean & spacious) -->
+          <div class="insp-group">
+            <label class="inspector-field">
+              <span data-i18n="insp.name">Name</span>
+              <input type="text" id="inspName">
+            </label>
+
+            <div class="inspector-field">
+              <span data-i18n="insp.profile">DMX-Profil</span>
+              <div class="row-inline" style="flex-wrap:nowrap">
+                <select id="inspProfile" style="flex:1;min-width:0"></select>
+                <button type="button" class="btn-sm" id="inspEditProfileBtn" data-i18n="insp.edit_profile_btn" title="Profil im Fixture-Builder anpassen">Bearbeiten</button>
+              </div>
+            </div>
+
+            <div class="insp-dmx-box">
+              <div class="insp-section-head">
+                <label class="toggle-item"><input type="checkbox" id="inspDmxEn"><span data-i18n="insp.dmx_active">DMX-Ausgabe aktiv</span></label>
+                <span class="badge-mono" id="inspAddrRangeBadge">Ch 1–4</span>
+              </div>
+              <div class="row-inline" style="margin-top:8px">
+                <label class="row-inline" style="gap:6px;font-size:13px;color:var(--text-dim)">
+                  <span data-i18n="insp.addr">Startadresse</span>
+                  <input type="number" id="inspAddr" min="1" max="512" style="width:86px">
+                </label>
+                <button type="button" class="btn-sm" id="inspAutoAddrBtn" data-i18n="insp.free_btn">Nächste freie</button>
+              </div>
+            </div>
+
+            <div class="inspector-field">
+              <span data-i18n="insp.angle">Ausrichtung auf der Bühne (°)</span>
+              <div class="row-inline" style="flex-wrap:nowrap">
+                <input type="range" id="inspAngleRange" min="0" max="359" value="90" style="flex:1">
+                <input type="number" id="inspAngleNum" min="0" max="359" value="90" style="width:74px">
+              </div>
+              <div class="angle-quick-bar">
+                <button type="button" class="btn-sm" data-quick-angle="90">↓ 90°</button>
+                <button type="button" class="btn-sm" data-quick-angle="270">↑ 270°</button>
+                <button type="button" class="btn-sm" data-quick-angle="0">→ 0°</button>
+                <button type="button" class="btn-sm" data-quick-angle="180">← 180°</button>
+              </div>
+            </div>
+
+            <div class="inspector-grid">
+              <label class="inspector-field">
+                <span data-i18n="insp.color_role">Farbrolle</span>
+                <select id="inspColorRole">
+                  <option value="auto">Auto (Symmetrie)</option>
+                  <option value="A">Farbe 1 (Primär)</option>
+                  <option value="B">Farbe 2 (Sekundär)</option>
+                  <option value="Acc">Farbe 3 / Akzent</option>
+                  <option value="W">Weiß</option>
+                </select>
+              </label>
+              <label class="inspector-field">
+                <span data-i18n="insp.dim_limit">Dimmer-Limit (%)</span>
+                <input type="number" id="inspDimLimit" min="10" max="100" value="100">
+              </label>
+            </div>
+          </div>
+
+          <!-- Collapsible Advanced Section 1: Pan/Tilt Home, Symmetry & Limits -->
+          <details class="insp-details" open>
+            <summary data-i18n="insp.adv_limits">Pan/Tilt-Ausrichtung &amp; Symmetrie (Home / Limits)</summary>
+            <div class="insp-details-body">
+              <div class="inspector-field">
+                <span data-i18n="insp.mount_mode">Aufstellung / Montage (540° Pan / 270° Tilt)</span>
+                <div class="row-inline" style="flex-wrap:nowrap">
+                  <select id="inspMountPreset" style="flex:1;min-width:0" aria-label="Aufstellung wählen">
+                    <option value="">— Aufstellung wählen —</option>
+                    <option value="floor_front">Stehend — Display nach vorn (Pan 55–79%, Tilt 15–50%)</option>
+                    <option value="floor_back">Stehend — Display nach hinten (Pan 21–45%, Tilt 50–85%)</option>
+                    <option value="hang_front">Hängend (Truss) — Display nach vorn (Pan 55–79%, Tilt 50–85%)</option>
+                    <option value="hang_back">Hängend (Truss) — Display nach hinten (Pan 21–45%, Tilt 15–50%)</option>
+                    <option value="full">Voller Bereich (Pan 0–100%, Tilt 0–100%)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="inspector-field">
+                <div class="insp-section-head">
+                  <span data-i18n="insp.pan_home">Pan-Mitte (Geradeaus / Home)</span>
+                  <output id="outPanHome" class="badge-mono">50%</output>
+                </div>
+                <input type="range" id="inspPanHome" min="5" max="95" value="50">
+                <div class="angle-quick-bar">
+                  <button type="button" class="btn-sm" data-pan-home="33" title="540°-Head: 180°">33% (180°)</button>
+                  <button type="button" class="btn-sm" data-pan-home="50" title="540°-Head: 270°">50% (270°)</button>
+                  <button type="button" class="btn-sm" data-pan-home="67" title="540°-Head: 360°">67% (360°)</button>
+                </div>
+              </div>
+
+              <div class="inspector-field">
+                <div class="insp-section-head">
+                  <span data-i18n="insp.pan_span">Pan-Schwenkbereich (±%)</span>
+                  <output id="outPanSpan" class="badge-mono">±50%</output>
+                </div>
+                <input type="range" id="inspPanSpan" min="5" max="50" value="50">
+              </div>
+
+              <div class="inspector-grid">
+                <label class="inspector-field">
+                  <span data-i18n="insp.pan_range">Pan % (Min – Max)</span>
+                  <div class="row-inline" style="flex-wrap:nowrap;gap:6px">
+                    <input type="number" id="inspPanMin" min="0" max="100" style="width:66px">
+                    <span>–</span>
+                    <input type="number" id="inspPanMax" min="0" max="100" style="width:66px">
+                  </div>
+                </label>
+                <label class="inspector-field">
+                  <span data-i18n="insp.tilt_range">Tilt % (Min – Max)</span>
+                  <div class="row-inline" style="flex-wrap:nowrap;gap:6px">
+                    <input type="number" id="inspTiltMin" min="0" max="100" style="width:66px">
+                    <span>–</span>
+                    <input type="number" id="inspTiltMax" min="0" max="100" style="width:66px">
+                  </div>
+                </label>
+              </div>
+
+              <div class="row-inline">
+                <label class="toggle-item"><input type="checkbox" id="inspInvPan"><span data-i18n="insp.inv_pan">Pan invertieren</span></label>
+                <label class="toggle-item"><input type="checkbox" id="inspInvTilt"><span data-i18n="insp.inv_tilt">Tilt invertieren</span></label>
+              </div>
+
+              <div class="row-inline">
+                <button type="button" class="btn-primary btn-sm" id="inspApplyAllHeadsBtn" data-i18n="insp.apply_all_heads" title="Aufstellung & Pan/Tilt-Bereich auf alle Moving Heads im Rig übernehmen">Auf alle Heads anwenden</button>
+              </div>
+
+              <div class="pose-test-bar">
+                <span class="pose-test-label" data-i18n="insp.limit_test">Limit-Test:</span>
+                <button type="button" class="btn-sm" id="inspPoseMin">Min</button>
+                <button type="button" class="btn-sm" id="inspPoseMid" data-i18n="insp.pose_mid">Mitte</button>
+                <button type="button" class="btn-sm" id="inspPoseMax">Max</button>
+                <button type="button" class="btn-sm" id="inspPoseOff" data-i18n="insp.pose_off">Aus</button>
+              </div>
+
+              <div class="inspector-grid">
+                <label class="inspector-field">
+                  <span data-i18n="insp.visual_type">Bühnen-Typ</span>
+                  <select id="inspVisualType"></select>
+                </label>
+                <label class="inspector-field">
+                  <span data-i18n="insp.group">Gruppe</span>
+                  <select id="inspGroup">
+                    <option value="head">Moving Head</option>
+                    <option value="wash">Wash / PAR</option>
+                    <option value="bars">LED-Bar</option>
+                    <option value="strobe">Strobo / Blinder</option>
+                  </select>
+                </label>
+                <label class="inspector-field">
+                  <span data-i18n="insp.pos_x">Position X (%)</span>
+                  <input type="number" id="inspPosX" min="2" max="98" step="0.5">
+                </label>
+                <label class="inspector-field">
+                  <span data-i18n="insp.pos_y">Position Y (%)</span>
+                  <input type="number" id="inspPosY" min="3" max="92" step="0.5">
+                </label>
+                <label class="inspector-field">
+                  <span data-i18n="insp.universe">DMX Universe (0–15)</span>
+                  <input type="number" id="inspUniverse" min="0" max="15" value="0">
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <!-- Collapsible Advanced Section 2: Clean Readable Channel List -->
+          <details class="insp-details">
+            <summary data-i18n="insp.adv_channels">DMX-Kanalbelegung (Live-Werte)</summary>
+            <div class="insp-details-body">
+              <div class="insp-ch-table" id="inspChannelMap"></div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- EDITOR TAB 3: Clean DMX Patch List -->
+      <div class="ed-tab-pane" id="edtab-patch">
+        <div class="card patch-card">
+          <div class="card-header" style="margin-bottom:8px">
+            <div class="row-inline">
+              <h2 class="card-title" data-i18n="ed.dmx_patch_title">Rig &amp; DMX-Patch</h2>
+              <span class="badge-mono" id="dmxMapStats">0 / 512 ch</span>
+            </div>
+            <button type="button" class="btn-sm" id="autoPatchBtn" data-i18n="ed.auto_patch" title="Alle DMX-aktiven Lampen lückenlos ab Kanal 1 neu adressieren">Auto-Patch</button>
+          </div>
+
+          <div class="collision-banner" id="dmxCollisionBanner" hidden></div>
+          <div class="dmx-list patch-full-list" id="dmxPatchList"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT COLUMN (LIVE MODE): 4-Tab Control Console -->
     <aside class="panel-col">
       <div class="tab-bar" role="tablist">
         <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="live">Live</button>
@@ -109,7 +441,7 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="live.pads_title">Live Performance Pads</h2>
-            <span style="font-size:11px;color:var(--text-dim)" data-i18n="live.hotkeys_active">Hotkeys aktiv</span>
+            <span style="font-size:12px;color:var(--text-dim)" data-i18n="live.hotkeys_active">Hotkeys aktiv</span>
           </div>
           <div class="pad-grid">
             <button type="button" class="pad pad-drop" id="padDrop">
@@ -146,7 +478,7 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="live.colors_title">Live Farben (1–3 Farben)</h2>
-            <span style="font-size:11px;color:var(--text-dim)" id="colorModeLabel">Auto (pro Song)</span>
+            <span style="font-size:12px;color:var(--text-dim)" id="colorModeLabel">Auto (pro Song)</span>
           </div>
 
           <div class="color-mode-bar" role="group" aria-label="Farbmodus">
@@ -163,7 +495,7 @@
         </div>
       </div>
 
-      <!-- TAB 2: Setup (Audio, Rig Editor, Stage Elements & Logo) -->
+      <!-- TAB 2: Setup (Audio, Rig Preset, Stage Elements & Logo) -->
       <div class="tab-pane" id="tab-setup">
         <div class="card">
           <div class="card-header">
@@ -182,11 +514,11 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title" data-i18n="setup.rig_title">Bühnen-Preset &amp; Rig-Editor</h2>
+            <h2 class="card-title" data-i18n="setup.rig_title">Bühnen-Preset &amp; Rig</h2>
             <div class="row-inline">
-              <button type="button" class="btn-sm" id="saveRigBtn" data-i18n="setup.save_rig" title="Aktuelles Rig dauerhaft als eigenes Preset speichern">Rig speichern</button>
-              <button type="button" class="btn-sm" id="deleteRigBtn" data-i18n="setup.delete" hidden title="Ausgewähltes eigenes Rig löschen">Löschen</button>
-              <button type="button" class="btn-sm" id="toggleEditBtn" data-i18n="setup.edit_rig">Rig bearbeiten</button>
+              <button type="button" class="btn-sm" id="saveRigBtn" data-i18n="setup.save_rig">Speichern</button>
+              <button type="button" class="btn-sm" id="deleteRigBtn" data-i18n="setup.delete" hidden>Löschen</button>
+              <button type="button" class="btn-primary btn-sm" id="openEditorFromSetupBtn" data-i18n="setup.open_editor">Im Editor öffnen →</button>
             </div>
           </div>
           <div class="row-inline" style="margin-bottom:10px">
@@ -199,7 +531,6 @@
               <option value="underground">Underground (Sunstrips & Spiegelkugel)</option>
               <option value="minimal">Kompakt-Setup (Minimal)</option>
             </select>
-            <select id="addFxTypeSelect" hidden aria-label="Fixture-Typ für neue Lampen"></select>
           </div>
 
           <div style="display:flex;flex-direction:column;gap:9px">
@@ -247,11 +578,11 @@
         </div>
       </div>
 
-      <!-- TAB 2: Wolfmix (USB / MIDI) -->
+      <!-- TAB 3: Wolfmix (USB / MIDI) -->
       <div class="tab-pane" id="tab-wolfmix">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title" data-i18n="wolfmix.os2l_title">1. Wolfmix USB-B (WTOOLS / OS2L — MK1 & MK2)</h2>
+            <h2 class="card-title" data-i18n="wolfmix.os2l_title">1. Wolfmix USB-B (WTOOLS / OS2L — MK1 &amp; MK2)</h2>
           </div>
           <div class="status-line" style="margin-bottom:8px">
             <span class="status-dot" id="os2lDot"></span>
@@ -263,7 +594,7 @@
             <button type="button" class="btn-primary btn-sm" id="os2lToggleBtn" data-i18n="wolfmix.os2l_connect">OS2L verbinden</button>
           </div>
           <div class="hint-box">
-            <strong>Sofort ohne Zusatz-Adapter (MK1 & MK2):</strong>
+            <strong>Sofort ohne Zusatz-Adapter (MK1 &amp; MK2):</strong>
             <ol>
               <li>Wolfmix per USB-B an Laptop anstecken &amp; <strong>WTOOLS</strong> öffnen.</li>
               <li>In WTOOLS unter <strong>Live → OS2L</strong> aktivieren (Port 5000).</li>
@@ -275,7 +606,7 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="wolfmix.midi_title">2. Wolfmix MK2 Auto-Show via MIDI (USB-A)</h2>
-            <span style="font-size:11px;color:var(--text-dim)" id="midiTxCount">TX: 0</span>
+            <span style="font-size:12px;color:var(--text-dim)" id="midiTxCount">TX: 0</span>
           </div>
           <div class="status-line" style="margin-bottom:8px">
             <span class="status-dot" id="midiDot"></span>
@@ -303,7 +634,7 @@
         </div>
       </div>
 
-      <!-- TAB 3: USB-DMX, Art-Net & sACN -->
+      <!-- TAB 4: Hardware DMX Outputs (USB-DMX, Art-Net, sACN) + Quick Patch Summary -->
       <div class="tab-pane" id="tab-dmx">
         <div class="card">
           <div class="card-header">
@@ -329,7 +660,7 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="dmx.artnet_title">Art-Net UDP (DMX über Netzwerk / Node)</h2>
-            <span style="font-size:11px;color:var(--text-dim)" id="artnetCount">Frames: 0</span>
+            <span style="font-size:12px;color:var(--text-dim)" id="artnetCount">Frames: 0</span>
           </div>
           <div class="row-inline">
             <input type="text" id="artnetHost" value="255.255.255.255" style="flex:1" aria-label="Art-Net Ziel-IP">
@@ -343,7 +674,7 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="dmx.sacn_title">sACN / E1.31 UDP (Multicast oder Unicast)</h2>
-            <span style="font-size:11px;color:var(--text-dim)" id="sacnCount">Frames: 0</span>
+            <span style="font-size:12px;color:var(--text-dim)" id="sacnCount">Frames: 0</span>
           </div>
           <div class="row-inline">
             <input type="text" id="sacnHost" value="" data-i18n-placeholder="dmx.sacn_host_ph" placeholder="Leer = Multicast (239.255.0.x)" style="flex:1" aria-label="sACN Ziel-IP (leer = Multicast)">
@@ -356,112 +687,12 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title" data-i18n="dmx.rig_title">Unified Rig &amp; DMX Patch (1:1 Bühne = DMX)</h2>
-            <div class="row-inline">
-              <button type="button" class="btn-primary btn-sm" id="openBuilderBtn" data-i18n="dmx.builder_btn">Fixture-Builder / OFL</button>
-              <select id="dmxTemplateSelect" class="btn-sm" aria-label="DMX-Vorlage wählen">
-                <option value="mobile_dj">Vorlage: Mobile DJ</option>
-                <option value="club">Vorlage: Club</option>
-                <option value="minimal">Vorlage: Kompakt</option>
-              </select>
-              <button type="button" class="btn-sm" id="loadDmxTemplateBtn" data-i18n="dmx.load_template">Laden</button>
-            </div>
+            <h2 class="card-title" data-i18n="dmx.live_monitor_title">DMX Live-Monitor &amp; Rig-Patch</h2>
+            <button type="button" class="btn-primary btn-sm" id="openEditorFromDmxBtn" data-i18n="dmx.open_editor_btn">Im Editor bearbeiten →</button>
           </div>
-
-          <div class="collision-banner" id="dmxCollisionBanner" hidden></div>
-
+          <div class="collision-banner" id="dmxCollisionBannerLive" hidden></div>
           <div class="dmx-mini-bars" id="dmxMiniBars" title="Live DMX Kanäle 1–32" style="margin-bottom:10px"></div>
-
-          <!-- Selected Fixture Inspector (1:1 Visual + DMX + Pan/Tilt Limits) -->
-          <div class="inspector-box" id="fixtureInspector" hidden>
-            <div class="card-header" style="margin-bottom:4px">
-              <h3 class="card-title" id="inspHeaderTitle">Fixture Inspector</h3>
-              <div class="row-inline">
-                <button type="button" class="btn-sm" id="inspLocateBtn" data-i18n="insp.test_flash">Test-Flash (2s)</button>
-                <button type="button" class="btn-sm" id="inspCloseBtn">×</button>
-              </div>
-            </div>
-            <div class="inspector-grid">
-              <label class="inspector-field">
-                <span data-i18n="insp.name">Name</span>
-                <input type="text" id="inspName">
-              </label>
-              <label class="inspector-field">
-                <span data-i18n="insp.profile">DMX-Profil</span>
-                <select id="inspProfile"></select>
-              </label>
-              <label class="inspector-field">
-                <span data-i18n="insp.addr">Startadresse (1–512)</span>
-                <div class="row-inline">
-                  <input type="number" id="inspAddr" min="1" max="512" style="width:78px">
-                  <button type="button" class="btn-sm" id="inspAutoAddrBtn" data-i18n="insp.free_btn" title="Nächste freie Adresse suchen">Frei</button>
-                </div>
-              </label>
-              <label class="inspector-field">
-                <span data-i18n="insp.color_role">Farbrolle</span>
-                <select id="inspColorRole">
-                  <option value="auto">Auto (Spiegel-Symmetrie)</option>
-                  <option value="A">Farbe 1 (Primär)</option>
-                  <option value="B">Farbe 2 (Sekundär)</option>
-                  <option value="Acc">Farbe 3 / Akzent</option>
-                  <option value="W">Weiß</option>
-                </select>
-              </label>
-              <label class="inspector-field">
-                <span data-i18n="insp.pan_range">Pan-Bereich % (Min / Max)</span>
-                <div class="row-inline">
-                  <input type="number" id="inspPanMin" min="0" max="100" style="width:62px">
-                  <span>–</span>
-                  <input type="number" id="inspPanMax" min="0" max="100" style="width:62px">
-                </div>
-              </label>
-              <label class="inspector-field">
-                <span data-i18n="insp.tilt_range">Tilt-Bereich % (Min / Max)</span>
-                <div class="row-inline">
-                  <input type="number" id="inspTiltMin" min="0" max="100" style="width:62px">
-                  <span>–</span>
-                  <input type="number" id="inspTiltMax" min="0" max="100" style="width:62px">
-                </div>
-              </label>
-              <label class="inspector-field">
-                <span data-i18n="insp.dim_limit">Dimmer-Limit (%)</span>
-                <input type="number" id="inspDimLimit" min="10" max="100" value="100" style="width:78px">
-              </label>
-              <div class="inspector-field" style="justify-content:center;gap:6px">
-                <label class="toggle-item"><input type="checkbox" id="inspDmxEn"><span data-i18n="insp.dmx_active">DMX aktiv</span></label>
-                <div class="row-inline">
-                  <label class="toggle-item"><input type="checkbox" id="inspInvPan"><span data-i18n="insp.inv_pan">Inv Pan</span></label>
-                  <label class="toggle-item"><input type="checkbox" id="inspInvTilt"><span data-i18n="insp.inv_tilt">Inv Tilt</span></label>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="dmx-list" id="dmxPatchList" style="margin-bottom:10px"></div>
-
-          <div class="form-grid" style="margin-bottom:8px">
-            <input type="text" id="newFxName" data-i18n-placeholder="dmx.new_fx_ph" placeholder="Neues Fixture (z. B. Spot Links)">
-            <select id="newFxType" aria-label="Fixture Profil"></select>
-          </div>
-          <div class="row-inline">
-            <label style="font-size:12px">DMX-Adr
-              <input type="number" id="newFxAddr" min="1" max="512" value="1" style="width:66px">
-            </label>
-            <select id="newFxGroup" aria-label="Gruppe">
-              <option value="head">Moving Head</option>
-              <option value="wash">Wash / PAR</option>
-              <option value="bars">LED-Bar</option>
-              <option value="strobe">Strobo / Blinder</option>
-            </select>
-            <select id="newFxRole" aria-label="Farbrolle">
-              <option value="auto">Auto (Symmetrie)</option>
-              <option value="A">Farbe 1 (Links)</option>
-              <option value="B">Farbe 2 (Rechts)</option>
-              <option value="Acc">Akzent</option>
-              <option value="W">Weiß</option>
-            </select>
-            <button type="button" class="btn-primary btn-sm" id="addDmxFxBtn" data-i18n="dmx.add_fx_btn">+ Fixture auf Bühne &amp; DMX</button>
-          </div>
+          <div class="dmx-summary-list" id="dmxLiveSummary"></div>
         </div>
       </div>
     </aside>
@@ -484,8 +715,13 @@
       </div>
 
       <div class="guide-card">
-        <h2>Direktes USB-DMX &amp; Art-Net (1:1 Show-Ausgabe)</h2>
-        <p>Mit einem <strong>FTDI USB-zu-DMX-Adapter</strong> (Enttec Open DMX / FTDI RS485), einem <strong>Enttec DMX USB Pro</strong> oder über <strong>Art-Net UDP</strong> steuert TAKTLUX alle Fixtures direkt 1:1 synchron zu den Visuals — inklusive <em>Test</em>-Funktion pro Lampe beim Soundcheck.</p>
+        <h2>Rig &amp; Fixture Editor (1:1 Bühne = DMX)</h2>
+        <p>Wechsle oben links auf <strong>EDITOR</strong>: Wähle rechts in der <em>Bibliothek</em> ein Fixture (ziehen auf die Bühne oder <em>+ Hinzufügen</em>), schiebe und drehe es direkt auf der Bühne und stelle im <em>Inspector</em> DMX-Adresse, Profil und Limits ein.</p>
+      </div>
+
+      <div class="guide-card">
+        <h2>Direktes USB-DMX, Art-Net &amp; sACN</h2>
+        <p>Mit einem <strong>FTDI USB-zu-DMX-Adapter</strong> (Enttec Open DMX / FTDI RS485), einem <strong>Enttec DMX USB Pro</strong>, <strong>Art-Net UDP</strong> oder <strong>sACN (E1.31)</strong> steuert TAKTLUX alle Fixtures direkt 1:1 synchron zu den Visuals.</p>
       </div>
 
       <div class="guide-card">
@@ -496,13 +732,13 @@
 
       <div class="guide-card">
         <h2>Beamer / LED-Wand &amp; OBS Studio</h2>
-        <p><strong>Beamer-Visual (LED-Wand)</strong> öffnet <code>/backdrop</code> als reines Vollbild-Visual für Beamer oder LED-Wände. <strong>Virtuelle Bühne</strong> (<code>/visual</code>) zeigt zusätzlich Traversen, Lampen &amp; Publikum — beide URLs lassen sich auch direkt als OBS Browser-Quelle (1920×1080) nutzen.</p>
+        <p><strong>Beamer-Visual</strong> öffnet <code>/backdrop</code> als reines Vollbild-Visual für Beamer oder LED-Wände. <strong>Virtuelle Bühne</strong> (<code>/visual</code>) zeigt zusätzlich Traversen, Lampen &amp; Publikum — beide URLs lassen sich auch direkt als OBS Browser-Quelle (1920×1080) nutzen.</p>
       </div>
     </div>
   </dialog>
 
   <!-- Custom Fixture Builder & OFL / QLC+ Importer Modal Dialog -->
-  <dialog id="fixtureBuilderDialog" aria-labelledby="builder-title" closedby="any">
+  <dialog id="fixtureBuilderDialog" class="builder-dialog" aria-labelledby="builder-title" closedby="any">
     <div class="dialog-inner">
       <div class="dialog-head">
         <h1 id="builder-title" data-i18n="bld.title">Fixture-Builder &amp; OFL / QLC+ Importer</h1>
@@ -517,7 +753,12 @@
       </div>
 
       <!-- Pane A: Custom Channel Builder -->
-      <div id="bldPaneCustom" style="display:flex;flex-direction:column;gap:10px">
+      <div id="bldPaneCustom" style="display:flex;flex-direction:column;gap:12px">
+        <div class="row-inline bld-template-row">
+          <select id="bldLoadSource" style="flex:1" aria-label="Vorlage oder bestehendes Profil laden"></select>
+          <button type="button" class="btn-sm" id="bldLoadBtn" data-i18n="bld.load_template">Vorlage / Profil laden</button>
+        </div>
+
         <div class="form-grid">
           <input type="text" id="bldManuf" data-i18n-placeholder="bld.manuf_ph" placeholder="Hersteller (z. B. Eurolite, Cameo)">
           <input type="text" id="bldName" data-i18n-placeholder="bld.name_ph" placeholder="Modellname (z. B. TMH-X4 15ch)">
@@ -529,32 +770,41 @@
             <option value="bars">LED-Bar / Matrix</option>
             <option value="strobe">Strobo / Blinder / Nebel</option>
           </select>
-          <select id="bldVisualType" aria-label="Bühnen-Darstellung"></select>
-          <button type="button" class="btn-sm" id="bldAddChBtn" data-i18n="bld.add_ch">+ Kanal hinzufügen</button>
+          <select id="bldVisualType" style="flex:1" aria-label="Bühnen-Darstellung"></select>
+          <span class="badge-mono" id="bldChCountBadge">8 ch</span>
+        </div>
+
+        <div class="row-inline bld-blocks-bar">
+          <button type="button" class="btn-sm" id="bldAddChBtn" data-i18n="bld.add_ch">+ Kanal</button>
+          <button type="button" class="btn-sm" id="bldBlockPt16Btn">+ Pan/Tilt 16-bit</button>
+          <button type="button" class="btn-sm" id="bldBlockRgbwBtn">+ RGBW</button>
+          <button type="button" class="btn-sm" id="bldBlockSeg4Btn">+ 4× Seg RGB</button>
+          <button type="button" class="btn-sm btn-danger-subtle" id="bldClearChBtn" data-i18n="bld.clear_ch">Leeren</button>
         </div>
 
         <div class="builder-channels" id="bldChannelsList"></div>
 
         <div class="row-inline" style="justify-content:space-between">
-          <button type="button" class="btn-sm" id="bldExportJsonBtn" data-i18n="bld.export_json">Als JSON exportieren (für GitHub PR)</button>
-          <button type="button" class="btn-primary btn-sm" id="bldSaveBtn" data-i18n="bld.save_profile">Profil speichern</button>
+          <button type="button" class="btn-sm" id="bldExportJsonBtn" data-i18n="bld.export_json">Als JSON exportieren</button>
+          <button type="button" class="btn-primary" id="bldSaveBtn" data-i18n="bld.save_profile">Profil speichern</button>
         </div>
       </div>
 
       <!-- Pane B: OFL JSON / QLC+ QXF Importer -->
-      <div id="bldPaneImport" hidden style="display:flex;flex-direction:column;gap:10px">
+      <div id="bldPaneImport" hidden style="display:flex;flex-direction:column;gap:12px">
         <div class="hint-box">
           Lade eine beliebige Datei aus der <strong>Open Fixture Library (<code>.json</code>)</strong> oder aus <strong>QLC+ (<code>.qxf</code>)</strong> — TaktLux erkennt automatisch Pan, Tilt, 16-bit Fine, Dimmer, RGBW, Amber, UV, Strobe, Color Wheel &amp; Gobos.
         </div>
         <input type="file" id="oflFileInput" accept=".json,.qxf,application/json,application/xml,text/xml" aria-label="OFL JSON oder QLC+ QXF Datei wählen">
-        <div id="oflParsedBox" hidden style="display:flex;flex-direction:column;gap:8px">
+        <div id="oflParsedBox" hidden style="display:flex;flex-direction:column;gap:10px">
           <div class="row-inline">
             <strong id="oflFixtureTitle" style="flex:1"></strong>
             <select id="oflModeSelect" aria-label="DMX Modus wählen"></select>
           </div>
           <div class="builder-preview-list" id="oflChannelPreview"></div>
           <div class="row-inline" style="justify-content:flex-end">
-            <button type="button" class="btn-primary btn-sm" id="oflConfirmImportBtn" data-i18n="bld.import_btn">Modus in Bibliothek importieren</button>
+            <button type="button" class="btn-sm" id="oflEditInBuilderBtn" data-i18n="bld.edit_in_builder">Im Kanal-Editor anpassen</button>
+            <button type="button" class="btn-primary" id="oflConfirmImportBtn" data-i18n="bld.import_btn">Modus direkt importieren</button>
           </div>
         </div>
       </div>

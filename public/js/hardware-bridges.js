@@ -181,11 +181,30 @@ export class DmxUniverseEngine {
     this.universe = new Uint8Array(512);
     this.locateId = null;
     this.locateUntil = 0;
+    this.testPose = null; // { id, pan, tilt, until }
   }
 
   locateFixture(id, durationMs = 2000) {
     this.locateId = id;
     this.locateUntil = performance.now() + durationMs;
+  }
+
+  setTestPose(id, panNorm, tiltNorm, durationMs = 6000) {
+    this.testPose = {
+      id,
+      pan: clamp(Number(panNorm), 0, 1),
+      tilt: clamp(Number(tiltNorm), 0, 1),
+      until: performance.now() + durationMs,
+    };
+  }
+
+  clearTestPose() {
+    this.testPose = null;
+  }
+
+  hasActiveOverride() {
+    const now = performance.now();
+    return Boolean((this.locateId && now < this.locateUntil) || (this.testPose && now < this.testPose.until));
   }
 
   compute(frame, rigFixtures, profileMap = {}) {
@@ -194,6 +213,13 @@ export class DmxUniverseEngine {
 
     const now = performance.now();
     const locating = this.locateId && now < this.locateUntil ? this.locateId : null;
+    const activePose = this.testPose && now < this.testPose.until ? this.testPose : null;
+    if (this.testPose && !activePose) this.testPose = null;
+
+    // In STANDBY (show stopped) without active Locate/Test-Pose, keep all 512 DMX channels at 0
+    if (frame.standby && !locating && !activePose) {
+      return this.universe;
+    }
     const cA = frame.cA || [1, 0, 0.5];
     const cB = frame.cB || [0, 0.8, 1];
     const cAcc = frame.cAcc || [1, 1, 1];
@@ -217,12 +243,24 @@ export class DmxUniverseEngine {
 
       const base = Math.max(0, Math.min(511, (Number(fx.addr) || 1) - 1));
       const isLoc = locating === fx.id;
+      const isPose = activePose && activePose.id === fx.id;
       const st = stateById.get(fx.id) || states[idx] || null;
 
       // Determine if this fixture has a dedicated dimmer channel or is RGB-direct (e.g. 3ch PAR)
       const hasDimmerCh = profile.channels.some(c => c.role === 'dimmer' || c.role === 'halogen_dim' || c.role === 'halogen_dim_2');
       const isHalogenOnly = profile.channels.every(c => c.role === 'halogen_dim' || c.role === 'halogen_dim_2' || c.role === 'fixed');
       const isFogOnly = profile.channels.every(c => c.role === 'fog' || c.role === 'fixed');
+      let maxSeg = -1;
+      let hasPanTilt = false;
+      for (let k = 0; k < profile.channels.length; k++) {
+        const cr = profile.channels[k].role;
+        if (cr === 'pan' || cr === 'tilt') hasPanTilt = true;
+        if (cr === 'seg_r' || cr === 'seg_g' || cr === 'seg_b' || cr === 'seg_w') {
+          const s = Math.max(0, Math.min(7, Number(profile.channels[k].segment) || 0));
+          if (s > maxSeg) maxSeg = s;
+        }
+      }
+      const isRingHead = hasPanTilt && maxSeg === 2;
 
       // Base color & dimmer from live unified stage state (1:1 truth!)
       let col = st?.col ? [...st.col] : (fx.colorRole === 'B' ? cB : fx.colorRole === 'W' ? [1, 1, 1] : fx.colorRole === 'Acc' ? cAcc : cA);
@@ -239,14 +277,17 @@ export class DmxUniverseEngine {
       if (isLoc) {
         col = [1, 1, 1];
         dim = 1.0;
+      } else if (isPose) {
+        col = [1, 0.92, 0.72];
+        dim = clamp(0.85 * lim, 0.25, 1.0);
       } else if (isStrobing) {
         col = [1, 1, 1];
         dim = strobeWhite ? clamp((frame.master ?? 1) * lim, 0, 1) : 0;
       }
 
       // Compute Pan & Tilt with per-fixture invert + range limits [min%, max%]
-      let rawPan = isLoc ? 0.5 : clamp(st?.pan ?? g.pan ?? 0.5, 0, 1);
-      let rawTilt = isLoc ? 0.5 : clamp(st?.tilt ?? g.tilt ?? 0.5, 0, 1);
+      let rawPan = isLoc ? 0.5 : isPose ? activePose.pan : clamp(st?.pan ?? g.pan ?? 0.5, 0, 1);
+      let rawTilt = isLoc ? 0.5 : isPose ? activePose.tilt : clamp(st?.tilt ?? g.tilt ?? 0.5, 0, 1);
       if (!isLoc) {
         if (fx.invertPan) rawPan = 1 - rawPan;
         if (fx.invertTilt) rawTilt = 1 - rawTilt;
@@ -266,10 +307,19 @@ export class DmxUniverseEngine {
       const rByte = clampByte(col[0] * rgbScale * 255);
       const gByte = clampByte(col[1] * rgbScale * 255);
       const bByte = clampByte(col[2] * rgbScale * 255);
-      const wByte = isStrobing
-        ? (strobeWhite ? clampByte((frame.master ?? 1) * lim * 255) : 0)
-        : clampByte((Math.min(col[0], col[1], col[2]) * rgbScale * 255) + ((frame.blinder || 0) * 180));
-      const amberByte = clampByte(((col[0] * 0.75 + col[1] * 0.25) * rgbScale * 255) + ((frame.blinder || 0) * 200));
+
+      // Saturation-aware White channel: keep saturated colors (Red/Blue/Green) 100% pure
+      // without White-LED washout (prevents Red turning Pink on RGBW fixtures!).
+      const minRgb = Math.min(col[0], col[1], col[2]);
+      const maxRgb = Math.max(col[0], col[1], col[2], 0.001);
+      const sat = (maxRgb - minRgb) / maxRgb;
+      const whiteMix = sat < 0.20 ? minRgb * (1 - sat / 0.20) : 0;
+      const wByte = isLoc
+        ? 255
+        : isStrobing
+          ? (strobeWhite ? clampByte((frame.master ?? 1) * lim * 255) : 0)
+          : clampByte(whiteMix * rgbScale * 255);
+      const amberByte = clampByte(((col[0] * 0.75 + col[1] * 0.25) * rgbScale * 255) + ((frame.blinder || 0) * 140));
       const uvByte = clampByte((col[2] > 0.5 && col[0] > 0.3 ? col[2] * rgbScale * 220 : 0));
       const strobeByte = isLoc ? 0 : ((frame.strobeVal || 0) > 0.15 ? clampByte(120 + frame.strobeVal * 135) : 0);
 
@@ -303,7 +353,20 @@ export class DmxUniverseEngine {
           case 'pan_fine':      val = pan16 & 255; break;
           case 'tilt':          val = (tilt16 >> 8) & 255; break;
           case 'tilt_fine':     val = tilt16 & 255; break;
-          case 'speed':         val = 20; break;
+          // 0 = fastest hardware tracking (software smoothly interpolates Pan/Tilt at 40 Hz -> zero Freeze lag!)
+          case 'speed':         val = 0; break;
+          case 'zoom': {
+            if (isLoc || isPose) val = 128;
+            else if (Number.isFinite(frame.zoomOverride)) val = clampByte(frame.zoomOverride * 255);
+            else {
+              // Dynamic zoom: wide wash in chill/breaks, tighter punchy beam on drops/high energy
+              const energy = clamp(frame.L || 0.5, 0, 1);
+              const dropTight = (frame.dropT ?? 99) < 8 ? 0.35 : 0;
+              const zoomNorm = clamp(0.82 - energy * 0.45 - dropTight - (frame.beatPulse || 0) * 0.12, 0.08, 0.92);
+              val = clampByte(zoomNorm * 255);
+            }
+            break;
+          }
           case 'strobe':        val = strobeByte; break;
           case 'color_wheel':   val = clampByte(((frame.song || 1) % 7) * 35); break;
           case 'gobo':          val = clampByte(((frame.look || 0) % 6) * 40); break;
@@ -315,17 +378,91 @@ export class DmxUniverseEngine {
           case 'fixed':         val = clampByte(ch.value ?? 0); break;
           case 'seg_r':
           case 'seg_g':
-          case 'seg_b': {
+          case 'seg_b':
+          case 'seg_w': {
             const seg = Math.max(0, Math.min(7, Number(ch.segment) || 0));
             if (isLoc || isStrobing) {
               val = (isLoc || strobeWhite) ? 255 : 0;
+            } else if (!isPose && ((frame.black || 0) > 0.8 || dim <= 0.001)) {
+              val = 0;
             } else {
-              const sCol = (seg === 0 || seg === 3 || seg % 2 === 0) ? cA : cB;
-              const pulse = (frame.dropT ?? 99) < 6
-                ? 1.0
-                : ((seg % 4 === chaseStep || seg % 4 === (3 - chaseStep)) ? 1.0 : 0.35 + 0.45 * (frame.beatPulse || 0));
-              const comp = ch.role === 'seg_r' ? sCol[0] : ch.role === 'seg_g' ? sCol[1] : sCol[2];
-              val = clampByte(comp * pulse * 255);
+              let sCol;
+              let pulse = 1.0;
+              if (isPose) {
+                sCol = col;
+              } else if (isRingHead) {
+                // 3-Ring Concentric RGBW Moving Head (e.g. UP-MH1915 23ch: Ring 1 / Ring 2 / Ring 3)
+                if (frame.testScene) {
+                  sCol = col;
+                } else if (frame.staticIdle) {
+                  const distA = Math.abs(col[0] - cA[0]) + Math.abs(col[1] - cA[1]) + Math.abs(col[2] - cA[2]);
+                  const distB = Math.abs(col[0] - cB[0]) + Math.abs(col[1] - cB[1]) + Math.abs(col[2] - cB[2]);
+                  const altCol = distA <= distB ? cB : cA;
+                  sCol = seg === 1 ? altCol : col;
+                  pulse = 1.0;
+                } else {
+                  const distA = Math.abs(col[0] - cA[0]) + Math.abs(col[1] - cA[1]) + Math.abs(col[2] - cA[2]);
+                  const distB = Math.abs(col[0] - cB[0]) + Math.abs(col[1] - cB[1]) + Math.abs(col[2] - cB[2]);
+                  const altCol = distA <= distB ? cB : cA;
+                  const bp = frame.beatPulse || 0;
+                  if ((frame.dropT ?? 99) < 6) {
+                    // Punchy 2-color drop look: Center & Outer = primary, Mid ring = contrast
+                    sCol = seg === 1 ? altCol : col;
+                    pulse = seg === 1 ? (0.7 + 0.3 * bp) : 1.0;
+                  } else {
+                    const ringMode = ((frame.look || 0) % 3 + 3) % 3;
+                    if (ringMode === 0) {
+                      // Two-tone eye: inner core contrast, outer rings primary
+                      sCol = seg === 0 ? altCol : col;
+                      pulse = seg === 0 ? (0.75 + 0.25 * bp) : 1.0;
+                    } else if (ringMode === 1) {
+                      // Concentric ring ripple synced to beat
+                      const activeRing = ((frame.beatNo || 0) % 3 + 3) % 3;
+                      sCol = seg === activeRing ? altCol : col;
+                      pulse = seg === activeRing ? 1.0 : (0.55 + 0.45 * bp);
+                    } else {
+                      // Core + Halo bullseye
+                      sCol = seg === 1 ? altCol : col;
+                      pulse = seg === 1 ? (0.85 + 0.15 * bp) : 1.0;
+                    }
+                  }
+                }
+              } else if (frame.testScene === 'colors') {
+                const idCols = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]];
+                sCol = idCols[seg % 4];
+              } else if (frame.testScene === 'fan') {
+                sCol = seg < 2 ? cA : cB;
+              } else if (frame.testScene) {
+                sCol = (seg === 0 || seg === 3) ? cA : cB;
+              } else if (frame.staticIdle) {
+                if (frame.idleColor === 'rainbow') {
+                  const rbCols = [[1, 0, 0], [1, 0.48, 0], [0, 0.32, 1], [0.62, 0, 1]];
+                  sCol = rbCols[seg % 4];
+                } else {
+                  const pRank = seg < 4 ? Math.min(seg, 3 - seg) : (seg % 2);
+                  sCol = (pRank % 2 === 0) ? cA : cB;
+                }
+                pulse = 1.0;
+              } else {
+                // True mirror symmetry for 4-segment bars (KLS): [A, B, B, A]
+                const pRank = seg < 4 ? Math.min(seg, 3 - seg) : (seg % 2);
+                sCol = (pRank % 2 === 0) ? cA : cB;
+                pulse = (frame.dropT ?? 99) < 6 || frame.ambientIdle
+                  ? 1.0
+                  : ((seg % 4 === chaseStep || seg % 4 === (3 - chaseStep)) ? 1.0 : 0.45 + 0.40 * (frame.beatPulse || 0));
+              }
+
+              if (ch.role === 'seg_w') {
+                // Saturation-aware White LED: 0 on pure colors (no pink washout!), bright on white
+                const sMin = Math.min(sCol[0], sCol[1], sCol[2]);
+                const sMax = Math.max(sCol[0], sCol[1], sCol[2], 0.001);
+                const sSat = (sMax - sMin) / sMax;
+                const sWhiteMix = sSat < 0.20 ? sMin * (1 - sSat / 0.20) : 0;
+                val = clampByte(sWhiteMix * pulse * rgbScale * 255);
+              } else {
+                const comp = ch.role === 'seg_r' ? sCol[0] : ch.role === 'seg_g' ? sCol[1] : sCol[2];
+                val = clampByte(comp * pulse * rgbScale * 255);
+              }
             }
             break;
           }

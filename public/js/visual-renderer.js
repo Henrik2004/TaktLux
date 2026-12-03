@@ -52,8 +52,27 @@ export class StageRenderer {
     this.camSilhouette = false;
     this.editMode = false;
     this.selectedIdx = -1;
+    this.hoverIdx = -1;
+    this.showGrid = true;
+    this.showSymmetry = true;
+    this.setupLight = true;
+    this.collisionIds = new Set();
+    this.channelCounts = new Map();
+    this.dropPreview = null;
     this.sparks = [];
     this.hazeSeed = Math.random() * 100;
+  }
+
+  getAimHandleNorm(f) {
+    const W = this.canvas.width || 1280;
+    const H = this.canvas.height || 720;
+    const S = H / 1080;
+    const distPx = 54 * S;
+    const rad = (f.a || 0) * D2R;
+    return {
+      x: f.x + (Math.cos(rad) * distPx) / W,
+      y: f.y + (Math.sin(rad) * distPx) / H,
+    };
   }
 
   setLogo(url) {
@@ -188,8 +207,10 @@ export class StageRenderer {
       this._drawCrowd(ctx, W, H, S, frame, cA, master);
     }
 
-    // 10. Global Strobe / Blinder Exposure Flash
-    const flashAlpha = clamp(frame.strobeVal * 0.18 + frame.blinder * 0.24 + (frame.dropT < 0.14 ? 0.22 : 0), 0, 0.42) * master;
+    // 10. Global Strobe / Blinder Exposure Flash (suppressed in Editor Setup-Light mode)
+    const flashAlpha = (this.editMode && this.setupLight)
+      ? 0
+      : clamp(frame.strobeVal * 0.18 + frame.blinder * 0.24 + (frame.dropT < 0.14 ? 0.22 : 0), 0, 0.42) * master;
     if (flashAlpha > 0.005) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -203,6 +224,12 @@ export class StageRenderer {
 
     // 11. Interactive Edit Mode Markers
     if (this.editMode) {
+      if (this.setupLight) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(10, 11, 14, 0.42)';
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
       this._drawEditOverlay(ctx, W, H, S, fixtures);
     }
   }
@@ -913,23 +940,182 @@ export class StageRenderer {
 
   _drawEditOverlay(ctx, W, H, S, fixtures) {
     ctx.save();
+
+    // 1. Optional Grid & Truss/Floor Snap Guides
+    if (this.showGrid) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.lineWidth = 1;
+      for (let gx = 0.1; gx < 0.99; gx += 0.1) {
+        ctx.beginPath();
+        ctx.moveTo(gx * W, 0);
+        ctx.lineTo(gx * W, H);
+        ctx.stroke();
+      }
+      for (let gy = 0.1; gy < 0.99; gy += 0.1) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy * H);
+        ctx.lineTo(W, gy * H);
+        ctx.stroke();
+      }
+      // Subtle amber dashed snap guides for common truss & floor heights
+      ctx.save();
+      ctx.setLineDash([6 * S, 6 * S]);
+      ctx.strokeStyle = 'rgba(229, 160, 13, 0.22)';
+      for (const gy of [0.07, 0.14, 0.66, 0.745]) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy * H);
+        ctx.lineTo(W, gy * H);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2. Optional Center Symmetry Axis (50%)
+    if (this.showSymmetry) {
+      ctx.save();
+      ctx.setLineDash([8 * S, 6 * S]);
+      ctx.strokeStyle = 'rgba(229, 160, 13, 0.48)';
+      ctx.lineWidth = Math.max(1.2, 1.5 * S);
+      ctx.beginPath();
+      ctx.moveTo(W * 0.5, 0);
+      ctx.lineTo(W * 0.5, H);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Drag-from-Explorer Drop Preview Reticle
+    if (this.dropPreview) {
+      const dx = this.dropPreview.x * W;
+      const dy = this.dropPreview.y * H;
+      ctx.save();
+      ctx.strokeStyle = '#e5a00d';
+      ctx.fillStyle = 'rgba(229, 160, 13, 0.18)';
+      ctx.lineWidth = 2 * S;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 20 * S, 0, PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (this.dropPreview.label) {
+        this._drawEditBadge(ctx, dx, dy - 30 * S, `+ ${this.dropPreview.label}`, '#e5a00d', W, H, S);
+      }
+      ctx.restore();
+    }
+
+    // 4. Fixtures: clean rings, centered DMX number, aim handle + label ONLY on selected/hovered
+    const numFont = Math.max(11, Math.round(13 * S));
+    const badgeFont = Math.max(13, Math.round(16 * S));
+
     for (let i = 0; i < fixtures.length; i++) {
       const f = fixtures[i];
       const x = f.x * W, y = f.y * H;
       const sel = i === this.selectedIdx;
-      ctx.strokeStyle = sel ? '#00f0ff' : 'rgba(255,255,255,0.65)';
-      ctx.lineWidth = sel ? 2.5 : 1.2;
-      ctx.beginPath();
-      ctx.arc(x, y, (sel ? 16 : 11) * S, 0, PI * 2);
-      ctx.stroke();
+      const hov = i === this.hoverIdx && !sel;
+      const col = this.collisionIds.has(f.id);
+      const dmxOn = f.dmxEnabled !== false;
 
-      // Aim vector indicator
-      const a = f.a * D2R;
+      const strokeCol = sel
+        ? '#e5a00d'
+        : col
+          ? '#e5484d'
+          : hov
+            ? '#f1f2f5'
+            : dmxOn
+              ? 'rgba(241, 242, 245, 0.72)'
+              : 'rgba(160, 166, 180, 0.42)';
+
+      // Aim vector line (subtle for unselected, prominent for selected)
+      const a = (f.a || 0) * D2R;
+      const aimLen = (sel ? 54 : 26) * S;
+      const hx = x + Math.cos(a) * aimLen;
+      const hy = y + Math.sin(a) * aimLen;
+
+      ctx.save();
+      ctx.strokeStyle = sel ? '#e5a00d' : 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = (sel ? 2.8 : 1.4) * S;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(x + Math.cos(a) * 32 * S, y + Math.sin(a) * 32 * S);
+      ctx.lineTo(hx, hy);
       ctx.stroke();
+
+      // Fixture ring
+      if (!dmxOn && !sel) ctx.setLineDash([4 * S, 3 * S]);
+      ctx.strokeStyle = strokeCol;
+      ctx.fillStyle = sel
+        ? 'rgba(229, 160, 13, 0.28)'
+        : col
+          ? 'rgba(229, 72, 77, 0.28)'
+          : 'rgba(14, 15, 20, 0.82)';
+      ctx.lineWidth = (sel ? 3 : hov || col ? 2.2 : 1.6) * S;
+      ctx.beginPath();
+      ctx.arc(x, y, (sel ? 19 : 14) * S, 0, PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Clean centered DMX start number inside circle (never overlaps!)
+      ctx.font = `700 ${numFont}px ui-monospace, Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = sel ? '#fde68a' : col ? '#fecaca' : dmxOn ? '#f1f2f5' : '#9ca3af';
+      ctx.fillText(dmxOn ? String(f.addr || 1) : '·', x, y + 0.5);
+
+      // Draggable Aim-Handle Knob on selected fixture
+      if (sel) {
+        ctx.fillStyle = '#e5a00d';
+        ctx.strokeStyle = '#0a0b0d';
+        ctx.lineWidth = 2.2 * S;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 9 * S, 0, PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
     }
+
+    // Draw high-contrast label pill ONLY for hovered or selected fixture (zero overlap!)
+    ctx.font = `600 ${badgeFont}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'left';
+    for (const idx of [this.hoverIdx, this.selectedIdx]) {
+      if (idx < 0 || idx >= fixtures.length) continue;
+      if (idx === this.hoverIdx && idx === this.selectedIdx) continue;
+      const f = fixtures[idx];
+      const sel = idx === this.selectedIdx;
+      const col = this.collisionIds.has(f.id);
+      const x = f.x * W, y = f.y * H;
+      const chLen = this.channelCounts.get(f.id) || 1;
+      const endAddr = Math.min(512, (Number(f.addr) || 1) + chLen - 1);
+      const addrTag = f.dmxEnabled !== false
+        ? (chLen > 1 ? `DMX ${f.addr}–${endAddr}` : `DMX ${f.addr}`)
+        : 'Visual';
+      const label = `${f.name || `Fixture ${idx + 1}`}  •  ${addrTag}`;
+      const badgeY = y < H * 0.16 ? y + 36 * S : y - 34 * S;
+      this._drawEditBadge(ctx, x, badgeY, label, sel ? '#e5a00d' : col ? '#e5484d' : null, W, H, S);
+    }
+
+    ctx.restore();
+  }
+
+  _drawEditBadge(ctx, cx, cy, text, accentBorder, W, H, S) {
+    const padX = 11 * S;
+    const h = 28 * S;
+    const tw = ctx.measureText(text).width;
+    const bw = tw + padX * 2;
+    const bx = clamp(cx - bw * 0.5, 8 * S, W - bw - 8 * S);
+    const by = clamp(cy - h * 0.5, 8 * S, H - h - 8 * S);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(12, 13, 17, 0.94)';
+    ctx.strokeStyle = accentBorder || 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = (accentBorder ? 2 : 1.2) * S;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, bw, h, 7 * S);
+    else ctx.rect(bx, by, bw, h);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accentBorder === '#e5484d' ? '#fecaca' : accentBorder ? '#fde68a' : '#f1f2f5';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, bx + padX, by + h * 0.5 + 0.5);
     ctx.restore();
   }
 }
