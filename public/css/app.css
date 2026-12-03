@@ -545,6 +545,9 @@ input[type="file"]::file-selector-button:hover { background: var(--bg-hover); }
 
 .pad {
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1456,3 +1459,213 @@ dialog::backdrop {
 }
 
 .toast.show { opacity: 1; }
+
+/* Remote Control Status Pill & WLAN / QR-Code Dialog */
+.remote-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid var(--ok);
+  color: #a7f3c5;
+  white-space: nowrap;
+}
+
+.lan-dialog {
+  max-inline-size: 640px;
+}
+
+.lan-connect-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.lan-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.lan-qr-box {
+  inline-size: 176px;
+  aspect-ratio: 1;
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.lan-qr-box svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.lan-qr-caption {
+  font-size: 12px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.lan-info-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+.lan-url-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-inline-size: 0;
+}
+
+.lan-url-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.lan-url-code {
+  flex: 1 1 180px;
+  min-inline-size: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: #fde68a;
+  background: var(--bg-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.lan-alt-list {
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  gap: 6px;
+}
+
+/* Mobile & Touch Responsive Ergonomics */
+@media (hover: none) {
+  .pad kbd { display: none; }
+}
+
+@media (max-width: 720px) {
+  html, body {
+    min-block-size: 100dvh;
+  }
+
+  .topbar {
+    position: static;
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .brand-nav-group {
+    inline-size: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .top-controls {
+    inline-size: 100%;
+    gap: 6px;
+  }
+
+  .top-live-group {
+    inline-size: 100%;
+    gap: 6px;
+  }
+
+  .bpm-box {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    padding: 5px 8px;
+    gap: 5px;
+  }
+
+  .bpm-val {
+    min-inline-size: 46px;
+    font-size: 15px;
+  }
+
+  .workspace {
+    padding: 10px;
+    gap: 12px;
+  }
+
+  .card {
+    padding: 12px;
+  }
+
+  .stage-card {
+    padding: 8px;
+  }
+
+  .spectrum-wrap {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .pad {
+    min-block-size: 64px;
+    font-size: 13px;
+  }
+
+  .tab-btn,
+  .btn-run {
+    min-block-size: 38px;
+  }
+
+  .slider-row {
+    grid-template-columns: minmax(96px, 112px) 1fr 40px;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .color-chips {
+    grid-template-columns: repeat(6, 1fr);
+    gap: 6px;
+  }
+
+  .color-chip {
+    block-size: 30px;
+  }
+
+  .lan-connect-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .lan-info-col {
+    inline-size: 100%;
+  }
+
+  .form-grid,
+  .inspector-grid,
+  .explorer-footer {
+    grid-template-columns: 1fr;
+  }
+
+  dialog {
+    inline-size: calc(100% - 20px);
+    max-block-size: calc(100dvh - 24px);
+  }
+}

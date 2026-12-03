@@ -760,11 +760,32 @@ try {
 
   const base = `http://127.0.0.1:${TEST_PORT}`;
 
-  await test('HTTP routes /, /visual, /backdrop, /wall, /js/ticker-worker.js return 200', async () => {
-    for (const p of ['/', '/visual', '/backdrop', '/wall', '/js/ticker-worker.js', '/js/fixture-library.js']) {
+  await test('HTTP routes /, /visual, /backdrop, /wall, /js/ticker-worker.js, /js/qrcode.js return 200', async () => {
+    for (const p of ['/', '/visual', '/backdrop', '/wall', '/js/ticker-worker.js', '/js/fixture-library.js', '/js/qrcode.js']) {
       const r = await fetch(base + p);
       assert.equal(r.status, 200, `Expected 200 for ${p}, got ${r.status}`);
     }
+  });
+
+  await test('GET /api/network returns LAN URLs and QR Code generator builds valid ISO matrix + SVG', async () => {
+    const r = await fetch(base + '/api/network');
+    assert.equal(r.status, 200);
+    const netInfo = await r.json();
+    assert.equal(netInfo.port, TEST_PORT);
+    assert.equal(netInfo.lanEnabled, true);
+    assert.ok(typeof netInfo.primaryUrl === 'string' && netInfo.primaryUrl.startsWith('http://'));
+    assert.ok(Array.isArray(netInfo.urls));
+
+    const qrMod = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'qrcode.js')).href);
+    const { size, version, modules } = qrMod.generateQrMatrix('http://192.168.178.92:8765');
+    assert.equal(version, 2);
+    assert.equal(size, 25);
+    assert.equal(modules[0].slice(0, 7).join(''), '1111111');
+    assert.equal(modules[1].slice(0, 7).join(''), '1000001');
+    assert.equal(modules[2].slice(0, 7).join(''), '1011101');
+    assert.equal(modules[4 * version + 9][8], 1, 'Fixed dark module must be 1');
+    const svg = qrMod.renderQrSvg(netInfo.primaryUrl);
+    assert.ok(svg.startsWith('<svg') && svg.includes('<path d="M') && svg.endsWith('</svg>'));
   });
 
   await test('GET / POST / DELETE /api/fixtures round-trip works', async () => {
@@ -922,6 +943,72 @@ try {
     assert.equal(pkt[637], 42, 'DMX Ch 512 payload mismatch');
 
     dash.close();
+    udpRx.close();
+  });
+
+  await test('Wi-Fi Remote Control sync: master election, remote_cmd/sync_state/frame relay, and non-master DMX isolation', async () => {
+    const udpRx = dgram.createSocket('udp4');
+    await new Promise(res => udpRx.bind(0, '127.0.0.1', res));
+    const sacnPort = udpRx.address().port;
+    const rxPackets = [];
+    udpRx.on('message', (pkt) => rxPackets.push(pkt));
+
+    const master = await openWebSocket(TEST_PORT, '/');
+    const remote = await openWebSocket(TEST_PORT, '/');
+
+    master.sendJson({ type: 'hello', role: 'dashboard' });
+    remote.sendJson({ type: 'hello', role: 'dashboard', preferRemote: true });
+
+    const waitFor = async (client, pred, tries = 12) => {
+      for (let i = 0; i < tries; i++) {
+        const msg = JSON.parse(await client.nextMessage(2000));
+        if (pred(msg)) return msg;
+      }
+      throw new Error('Timed out waiting for matching WS message');
+    };
+
+    const masterRole = await waitFor(master, m => m.type === 'role_state' && m.remoteClients === 1);
+    assert.equal(masterRole.isMaster, true, 'PC dashboard must be Master');
+
+    const remoteRole = await waitFor(remote, m => m.type === 'role_state');
+    assert.equal(remoteRole.isMaster, false, 'Phone remote must not be Master when PC dashboard is active');
+
+    // Remote sends command -> Master receives it
+    remote.sendJson({ type: 'remote_cmd', cmd: 'drop' });
+    const gotCmd = await waitFor(master, m => m.type === 'remote_cmd' && m.cmd === 'drop');
+    assert.equal(gotCmd.cmd, 'drop');
+
+    // Master sends sync_state & frame -> Remote receives both
+    master.sendJson({ type: 'sync_state', running: true, bpm: 132, blackout: false });
+    const gotSync = await waitFor(remote, m => m.type === 'sync_state' && m.bpm === 132);
+    assert.equal(gotSync.running, true);
+
+    master.sendJson({ type: 'frame', frame: { bpm: 132, phase: 'ENERGY', L: 0.75 } });
+    const gotFrame = await waitFor(remote, m => m.type === 'frame' && m.frame?.phase === 'ENERGY');
+    assert.equal(gotFrame.frame.bpm, 132);
+
+    // Non-master DMX frame must be blocked so a connecting phone never overrides live lights
+    master.sendJson({
+      type: 'hw_config',
+      sacn: { enabled: true, host: '127.0.0.1', port: sacnPort, universe: 3, priority: 100 },
+    });
+    await new Promise(r => setTimeout(r, 80));
+
+    const rogueBuf = Buffer.alloc(512, 0);
+    rogueBuf[0] = 99;
+    remote.sendJson({ type: 'dmx_frame', dmx: rogueBuf.toString('base64') });
+    await new Promise(r => setTimeout(r, 90));
+    assert.equal(rxPackets.length, 0, 'Non-master remote DMX frame must be ignored by server');
+
+    const masterBuf = Buffer.alloc(512, 0);
+    masterBuf[0] = 222;
+    master.sendJson({ type: 'dmx_frame', dmx: masterBuf.toString('base64') });
+    await new Promise(r => setTimeout(r, 90));
+    assert.ok(rxPackets.length >= 1, 'Master DMX frame must be forwarded');
+    assert.equal(rxPackets[0][126], 222, 'Master DMX Ch 1 payload mismatch');
+
+    master.close();
+    remote.close();
     udpRx.close();
   });
 } finally {

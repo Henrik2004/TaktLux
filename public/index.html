@@ -18,6 +18,7 @@
         <button type="button" class="mode-nav-btn" data-mode="live" aria-current="page" data-i18n="nav.live">LIVE</button>
         <button type="button" class="mode-nav-btn" data-mode="editor" data-i18n="nav.editor">EDITOR</button>
       </nav>
+      <span class="remote-pill" id="remoteModePill" hidden data-i18n="remote.pill">Fernsteuerung (PC)</span>
     </div>
 
     <div class="top-controls">
@@ -39,6 +40,7 @@
       </div>
 
       <button type="button" class="btn-primary btn-sm" id="openBackdropBtn" data-i18n="top.backdrop" title="Reines Vollbild-Visual für Beamer / LED-Wand">Beamer-Visual</button>
+      <button type="button" class="btn-sm" id="openLanBtn" data-i18n="top.lan" title="Mit Handy oder Tablet im selben WLAN verbinden (QR-Code)">Handy / WLAN</button>
       <button type="button" class="btn-sm" id="openGuideBtn" data-i18n="top.guide">Guide</button>
       <button type="button" class="btn-sm" id="langToggleBtn" title="Sprache wechseln / Switch language (DE / EN)">DE | EN</button>
     </div>
@@ -697,6 +699,62 @@
       </div>
     </aside>
   </main>
+
+  <!-- Native Handy / WLAN Access Modal Dialog -->
+  <dialog id="lanAccessDialog" class="lan-dialog" aria-labelledby="lan-title" closedby="any">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="lan-title" data-i18n="lan.title">Handy- &amp; WLAN-Zugriff</h1>
+        <form method="dialog">
+          <button type="submit" value="close" data-i18n="bld.close" autofocus>Schließen</button>
+        </form>
+      </div>
+
+      <div class="status-line">
+        <span class="status-dot" id="lanStatusDot"></span>
+        <span id="lanStatusText">Ermittle WLAN-Adresse...</span>
+      </div>
+
+      <div class="lan-connect-grid">
+        <div class="lan-qr-card">
+          <div class="lan-qr-box" id="lanQrBox" aria-label="QR-Code für Handy-Zugriff"></div>
+          <span class="lan-qr-caption" data-i18n="lan.qr_hint">Mit Handy-Kamera scannen</span>
+        </div>
+
+        <div class="lan-info-col">
+          <div class="lan-url-block">
+            <span class="card-title" data-i18n="lan.url_label">Adresse im WLAN (Dashboard / Fernsteuerung)</span>
+            <div class="lan-url-row">
+              <code class="lan-url-code" id="lanPrimaryUrl">http://localhost:8765</code>
+              <button type="button" class="btn-primary btn-sm" id="lanCopyPrimaryBtn" data-i18n="lan.copy">Kopieren</button>
+            </div>
+          </div>
+
+          <div class="lan-url-block" id="lanAltBlock" hidden>
+            <span class="card-title" data-i18n="lan.alt_interfaces">Weitere Netzwerk-Adressen</span>
+            <div class="lan-alt-list" id="lanAltList"></div>
+          </div>
+
+          <div class="lan-url-block">
+            <span class="card-title" data-i18n="lan.extra_urls">Visual-URLs im WLAN (2. Bildschirm / Tablet)</span>
+            <div class="row-inline">
+              <button type="button" class="btn-sm" id="lanCopyBackdropBtn" data-i18n="lan.copy_backdrop">Beamer-URL kopieren</button>
+              <button type="button" class="btn-sm" id="lanCopyVisualBtn" data-i18n="lan.copy_visual">Bühnen-URL kopieren</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hint-box">
+        <strong data-i18n="lan.how_title">So funktioniert die Steuerung vom Handy:</strong>
+        <ol>
+          <li data-i18n="lan.how_1">Handy und PC müssen im <strong>selben WLAN</strong> verbunden sein.</li>
+          <li data-i18n="lan.how_2">QR-Code scannen oder die Adresse oben im Handy-Browser öffnen — bei laufender PC-Show schaltet das Handy automatisch in die <strong>Live-Fernsteuerung</strong> (Pads, Farben, Intensität, Tempo, DMX &amp; Editor).</li>
+          <li data-i18n="lan.how_3">Falls die Seite auf dem Handy nicht lädt: In der <strong>Windows-Firewall</strong> den Zugriff für Node.js im <strong>Privaten Netzwerk</strong> zulassen (Port 8765).</li>
+        </ol>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Native Setup Guide Modal Dialog -->
   <dialog id="setupGuideDialog" aria-labelledby="guide-title" closedby="any">

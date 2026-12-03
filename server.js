@@ -13,6 +13,7 @@
 
 const http = require('node:http');
 const net = require('node:net');
+const os = require('node:os');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -20,6 +21,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const PORT = Number(process.env.PORT || 8765);
+const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = process.env.TAKTLUX_DATA_DIR ? path.resolve(process.env.TAKTLUX_DATA_DIR) : path.join(__dirname, 'data');
 const FIXTURES_DIR = path.join(__dirname, 'fixtures');
@@ -213,6 +215,68 @@ function wsSendPong(socket, data) {
   } catch (_) {}
 }
 
+function isLocalAddress(addr) {
+  if (!addr) return false;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function getNetworkInfo() {
+  const ifaces = os.networkInterfaces();
+  const candidates = [];
+  const virtualRe = /(vethernet|wsl|docker|vbox|vmware|hyper-v|virtual|tailscale|wireguard|zerotier|hamachi|bluetooth|loopback|split|vpn|\btun\d*|\btap\d*)/i;
+  const wifiRe = /(wlan|wi-?fi|wireless|airport|^en0$)/i;
+  const ethRe = /(ethernet|^eth\d*|^en\d+$|\blan\b)/i;
+
+  for (const [name, entries] of Object.entries(ifaces)) {
+    if (!Array.isArray(entries)) continue;
+    for (const info of entries) {
+      const isV4 = info.family === 'IPv4' || info.family === 4;
+      if (!isV4 || info.internal || !info.address) continue;
+      if (info.address.startsWith('169.254.')) continue; // link-local APIPA
+
+      const isVirtual = virtualRe.test(name)
+        || info.netmask === '255.255.255.255'
+        || info.mac === '00:00:00:00:00:00';
+
+      let score = 0;
+      if (!isVirtual) score += 100;
+      if (wifiRe.test(name)) score += 40;
+      else if (ethRe.test(name)) score += 30;
+      if (info.address.startsWith('192.168.')) score += 20;
+      else if (info.address.startsWith('10.')) score += 10;
+      else if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(info.address)) score += 5;
+
+      candidates.push({
+        name,
+        ip: info.address,
+        isVirtual,
+        score,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  const best = candidates[0] || null;
+  const lanEnabled = HOST !== '127.0.0.1' && HOST !== '::1' && HOST !== 'localhost';
+
+  return {
+    port: PORT,
+    host: HOST,
+    lanEnabled,
+    hostname: os.hostname(),
+    primaryUrl: best ? `http://${best.ip}:${PORT}` : `http://localhost:${PORT}`,
+    urls: candidates.map((item, idx) => ({
+      name: item.name,
+      ip: item.ip,
+      url: `http://${item.ip}:${PORT}`,
+      backdropUrl: `http://${item.ip}:${PORT}/backdrop`,
+      visualUrl: `http://${item.ip}:${PORT}/visual`,
+      recommended: idx === 0 && !item.isVirtual,
+      isVirtual: item.isVirtual,
+    })),
+  };
+}
+
 function broadcast(obj, exceptClient = null, roleFilter = null) {
   const str = typeof obj === 'string' ? obj : JSON.stringify(obj);
   for (const client of wsClients) {
@@ -241,7 +305,15 @@ function attachWebSocket(req, socket) {
   );
   socket.setNoDelay(true);
 
-  const client = { socket, role: 'unknown', buffer: Buffer.alloc(0) };
+  const remoteAddress = req.socket?.remoteAddress || '';
+  const client = {
+    socket,
+    role: 'unknown',
+    isLocal: isLocalAddress(remoteAddress),
+    preferRemote: false,
+    remoteAddress,
+    buffer: Buffer.alloc(0),
+  };
   wsClients.add(client);
 
   // Send initial hardware status + latest state
@@ -297,7 +369,13 @@ function attachWebSocket(req, socket) {
   });
 
   const cleanup = () => {
+    const wasDashboard = client.role === 'dashboard';
+    const wasMaster = client === masterClient;
     wsClients.delete(client);
+    if (wasDashboard || wasMaster) {
+      electMaster();
+      broadcastRoleState();
+    }
     broadcastStatus();
   };
   socket.on('close', cleanup);
@@ -556,22 +634,81 @@ function sendDmxBridgeCmd(obj) {
 }
 
 // ---------------------------------------------------------------------------
-// WebSocket Message Routing
+// WebSocket Message Routing & Master/Remote Dashboard Sync
 // ---------------------------------------------------------------------------
 let lastRigPayload = null;
+let lastSyncStatePayload = null;
+let masterClient = null;
 let latestDmx = Buffer.alloc(512);
 let lastDmxForward = 0;
+let lastRemoteFrameForward = 0;
+
+function electMaster() {
+  const dashboards = [];
+  for (const c of wsClients) {
+    if (c.role === 'dashboard') dashboards.push(c);
+  }
+  if (!dashboards.length) {
+    masterClient = null;
+    return null;
+  }
+
+  // Priority: local non-remote dashboard > remote non-preferRemote dashboard > preferRemote dashboard
+  const rank = (c) => (c.preferRemote ? 0 : c.isLocal ? 2 : 1);
+  let best = dashboards[0];
+  for (const c of dashboards) {
+    if (rank(c) > rank(best)) best = c;
+  }
+
+  // Avoid flapping if current master is still connected and has top rank
+  if (masterClient && dashboards.includes(masterClient) && rank(masterClient) >= rank(best)) {
+    return masterClient;
+  }
+
+  masterClient = best;
+  return masterClient;
+}
+
+function broadcastRoleState() {
+  let dashboardClients = 0;
+  let remoteClients = 0;
+  for (const c of wsClients) {
+    if (c.role === 'dashboard') {
+      dashboardClients++;
+      if (c !== masterClient) remoteClients++;
+    }
+  }
+  for (const c of wsClients) {
+    if (c.role !== 'dashboard') continue;
+    wsSend(c.socket, JSON.stringify({
+      type: 'role_state',
+      isMaster: c === masterClient,
+      hasMaster: Boolean(masterClient),
+      masterIsLocal: Boolean(masterClient?.isLocal),
+      isLocal: Boolean(c.isLocal),
+      dashboardClients,
+      remoteClients,
+    }));
+  }
+}
 
 function getHardwareStatus() {
   let visualClients = 0;
   let dashboardClients = 0;
+  let remoteClients = 0;
   for (const c of wsClients) {
     if (c.role === 'visual') visualClients++;
-    if (c.role === 'dashboard') dashboardClients++;
+    if (c.role === 'dashboard') {
+      dashboardClients++;
+      if (masterClient && c !== masterClient) remoteClients++;
+    }
   }
   return {
     visualClients,
     dashboardClients,
+    remoteClients,
+    masterIsLocal: Boolean(masterClient?.isLocal),
+    network: getNetworkInfo(),
     os2l: {
       enabled: appConfig.os2l.enabled,
       connected: os2lState.connected,
@@ -620,23 +757,63 @@ function handleWsMessage(client, raw) {
   switch (msg.type) {
     case 'hello':
       client.role = msg.role || 'unknown';
+      if (msg.preferRemote) client.preferRemote = true;
       if (client.role === 'visual' && lastRigPayload) {
         wsSend(client.socket, lastRigPayload);
+      }
+      if (client.role === 'dashboard') {
+        const prevMaster = masterClient;
+        electMaster();
+        broadcastRoleState();
+        if (client !== masterClient) {
+          if (lastRigPayload) wsSend(client.socket, lastRigPayload);
+          if (lastSyncStatePayload) wsSend(client.socket, lastSyncStatePayload);
+          if (masterClient) wsSend(masterClient.socket, JSON.stringify({ type: 'request_sync' }));
+        } else if (prevMaster !== masterClient && masterClient) {
+          wsSend(masterClient.socket, JSON.stringify({ type: 'request_sync' }));
+        }
       }
       broadcastStatus();
       break;
 
-    case 'frame':
-      // Relay visual show frame to all visual windows / OBS browser sources
+    case 'frame': {
+      // Only active Master dashboard drives visual/remote frame stream
+      if (masterClient && client !== masterClient) return;
+      // Relay visual show frame to all visual windows / OBS browser sources (~40 Hz)
       broadcast(raw, client, 'visual');
+      // Also relay live preview frame to connected remote dashboards (~25 Hz)
+      const now = Date.now();
+      if (now - lastRemoteFrameForward >= 38) {
+        lastRemoteFrameForward = now;
+        for (const c of wsClients) {
+          if (c.role === 'dashboard' && c !== client) {
+            wsSend(c.socket, raw);
+          }
+        }
+      }
+      break;
+    }
+
+    case 'sync_state':
+      if (masterClient && client !== masterClient) return;
+      lastSyncStatePayload = raw;
+      broadcast(raw, client, 'dashboard');
+      break;
+
+    case 'remote_cmd':
+      if (masterClient && masterClient !== client) {
+        wsSend(masterClient.socket, raw);
+      }
       break;
 
     case 'rig':
       lastRigPayload = raw;
       broadcast(raw, client, 'visual');
+      broadcast(raw, client, 'dashboard');
       break;
 
     case 'os2l_beat':
+      if (masterClient && client !== masterClient) return;
       sendOs2l({
         evt: 'beat',
         change: Boolean(msg.change),
@@ -646,6 +823,7 @@ function handleWsMessage(client, raw) {
       break;
 
     case 'os2l_btn':
+      if (masterClient && client !== masterClient) return;
       sendOs2l({
         evt: 'btn',
         name: String(msg.name || ''),
@@ -654,6 +832,7 @@ function handleWsMessage(client, raw) {
       break;
 
     case 'dmx_frame': {
+      if (masterClient && client !== masterClient) return;
       const now = Date.now();
       if (now - lastDmxForward < 22) return; // cap at ~45 Hz
       lastDmxForward = now;
@@ -709,6 +888,7 @@ function handleWsMessage(client, raw) {
       if (msg.savedRigs && typeof msg.savedRigs === 'object') appConfig.savedRigs = msg.savedRigs;
       if (msg.customProfiles && typeof msg.customProfiles === 'object') appConfig.customProfiles = msg.customProfiles;
       saveConfig();
+      broadcast({ type: 'config_sync', config: appConfig }, client, 'dashboard');
       break;
 
     default:
@@ -896,6 +1076,12 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (pathname === '/api/network' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(getNetworkInfo()));
+    return;
+  }
+
   // Serve uploaded logo from data/
   if (pathname.startsWith('/data/')) {
     const safeName = path.basename(pathname);
@@ -941,11 +1127,25 @@ setInterval(() => {
 startDmxBridge();
 if (appConfig.os2l.enabled) connectOs2l();
 
-server.listen(PORT, '127.0.0.1', () => {
+server.listen(PORT, HOST, () => {
+  const netInfo = getNetworkInfo();
+  const lanList = netInfo.urls.filter(u => !u.isVirtual);
   console.log('');
   console.log('  ======================================================');
   console.log('   TAKTLUX — DJ Light & Visual Controller');
-  console.log(`   Dashboard:       http://localhost:${PORT}`);
+  console.log(`   Dashboard (PC):  http://localhost:${PORT}`);
+  if (netInfo.lanEnabled) {
+    if (lanList.length) {
+      lanList.forEach((u, i) => {
+        const label = i === 0 ? 'Handy / WLAN:   ' : 'Weitere LAN-IP: ';
+        console.log(`   ${label} ${u.url}  (${u.name})`);
+      });
+    } else if (netInfo.urls.length) {
+      console.log(`   Handy / WLAN:    ${netInfo.urls[0].url}  (${netInfo.urls[0].name})`);
+    } else {
+      console.log(`   Handy / WLAN:    http://<PC-IP>:${PORT}`);
+    }
+  }
   console.log(`   Beamer-Visual:   http://localhost:${PORT}/backdrop`);
   console.log(`   Virt. Buehne:    http://localhost:${PORT}/visual`);
   console.log('  ======================================================');

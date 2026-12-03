@@ -10,6 +10,7 @@ import { ShowEngine, FX_TYPES, PALETTES, MOVE_PATTERNS, IDLE_MODES, IDLE_COLORS,
 import { StageRenderer, BACKDROP_PATTERNS } from './visual-renderer.js';
 import { WolfmixMidiController, DmxUniverseEngine } from './hardware-bridges.js';
 import { getLang, setLang, t, applyI18n } from './i18n.js';
+import { renderQrSvg } from './qrcode.js';
 import {
   CHANNEL_ROLES,
   BUILDER_TEMPLATES,
@@ -37,6 +38,11 @@ let appConfig = null;
 let profileMap = {};
 let customProfiles = {};
 let ws = null;
+let isMasterClient = true;
+let remoteClientsCount = 0;
+let latestNetworkInfo = null;
+let selectedLanUrl = '';
+const preferRemoteMode = new URLSearchParams(location.search).get('remote') === '1';
 let lastWsFrameSent = 0;
 let lastDmxSent = 0;
 let latestFrame = null;
@@ -76,6 +82,8 @@ function syncLanguageUI() {
     renderUnifiedDmxList();
     renderFixtureInspector();
     if (latestHwStatus) updateHwStatusUI(latestHwStatus);
+    if (latestNetworkInfo) renderLanDialog(latestNetworkInfo);
+    updateLanButtonBadge();
     syncShowRunUI();
   }
 }
@@ -138,6 +146,105 @@ document.getElementById('inspEmptyGoLibraryBtn').addEventListener('click', () =>
 // ---------------------------------------------------------------------------
 const guideDialog = document.getElementById('setupGuideDialog');
 const builderDialog = document.getElementById('fixtureBuilderDialog');
+const lanDialog = document.getElementById('lanAccessDialog');
+
+async function copyTextReliable(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+function updateLanButtonBadge() {
+  const btn = document.getElementById('openLanBtn');
+  if (!btn) return;
+  const baseLabel = t('top.lan');
+  btn.textContent = remoteClientsCount > 0 ? `${baseLabel} (${remoteClientsCount})` : baseLabel;
+  btn.classList.toggle('btn-active', remoteClientsCount > 0 || !isMasterClient);
+}
+
+function renderLanDialog(info) {
+  if (!info) return;
+  latestNetworkInfo = info;
+  const dot = document.getElementById('lanStatusDot');
+  const txt = document.getElementById('lanStatusText');
+  const qrBox = document.getElementById('lanQrBox');
+  const primaryEl = document.getElementById('lanPrimaryUrl');
+  const altBlock = document.getElementById('lanAltBlock');
+  const altList = document.getElementById('lanAltList');
+
+  if (dot) dot.className = 'status-dot ' + (info.lanEnabled ? 'ok' : 'warn');
+  if (txt) {
+    txt.textContent = info.lanEnabled
+      ? t('lan.status_ready', { n: remoteClientsCount })
+      : t('lan.status_local_only');
+  }
+
+  const urls = Array.isArray(info.urls) ? info.urls : [];
+  if (!selectedLanUrl || !urls.some(u => u.url === selectedLanUrl)) {
+    selectedLanUrl = info.primaryUrl || location.origin;
+  }
+  if (primaryEl) primaryEl.textContent = selectedLanUrl;
+
+  if (qrBox) {
+    try {
+      qrBox.innerHTML = renderQrSvg(selectedLanUrl);
+    } catch (_) {
+      qrBox.textContent = selectedLanUrl;
+    }
+  }
+
+  if (altBlock && altList) {
+    const visibleUrls = urls.filter(u => !u.isVirtual);
+    const listToShow = visibleUrls.length > 1 ? visibleUrls : (urls.length > 1 ? urls : []);
+    if (listToShow.length > 1) {
+      altBlock.hidden = false;
+      altList.innerHTML = '';
+      for (const item of listToShow) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn-sm' + (item.url === selectedLanUrl ? ' btn-active' : '');
+        b.textContent = `${item.name}: ${item.ip}`;
+        b.addEventListener('click', () => {
+          selectedLanUrl = item.url;
+          renderLanDialog(latestNetworkInfo);
+        });
+        altList.appendChild(b);
+      }
+    } else {
+      altBlock.hidden = true;
+    }
+  }
+}
+
+async function openLanAccessDialog() {
+  try {
+    const res = await fetch('/api/network');
+    if (res.ok) {
+      const info = await res.json();
+      renderLanDialog(info);
+    }
+  } catch (_) {
+    if (latestNetworkInfo) renderLanDialog(latestNetworkInfo);
+  }
+  lanDialog.showModal();
+}
 
 function openFixtureBuilder(tab = 'custom', preloadProfile = null) {
   populateBuilderSources();
@@ -154,11 +261,30 @@ function openFixtureBuilder(tab = 'custom', preloadProfile = null) {
   builderDialog.showModal();
 }
 
+document.getElementById('openLanBtn').addEventListener('click', openLanAccessDialog);
 document.getElementById('openGuideBtn').addEventListener('click', () => guideDialog.showModal());
 document.getElementById('openBuilderBtn').addEventListener('click', () => openFixtureBuilder('custom'));
 document.getElementById('openImportBtn').addEventListener('click', () => openFixtureBuilder('import'));
 
-for (const dlg of [guideDialog, builderDialog]) {
+document.getElementById('lanCopyPrimaryBtn').addEventListener('click', async () => {
+  const url = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
+  await copyTextReliable(url);
+  showToast(t('lan.copied', { url }));
+});
+document.getElementById('lanCopyBackdropBtn').addEventListener('click', async () => {
+  const base = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
+  const url = `${base}/backdrop`;
+  await copyTextReliable(url);
+  showToast(t('lan.copied', { url }));
+});
+document.getElementById('lanCopyVisualBtn').addEventListener('click', async () => {
+  const base = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
+  const url = `${base}/visual`;
+  await copyTextReliable(url);
+  showToast(t('lan.copied', { url }));
+});
+
+for (const dlg of [guideDialog, builderDialog, lanDialog]) {
   dlg.addEventListener('close', () => { dlg.returnValue = ''; });
 }
 
@@ -429,14 +555,23 @@ function renderPalettes() {
 }
 
 // ---------------------------------------------------------------------------
-// WebSocket Connection to Backend Server
+// WebSocket Connection & Master / Wi-Fi Remote Synchronization
 // ---------------------------------------------------------------------------
 let latestHwStatus = null;
+let syncPushTimer = null;
 
 function wsSend(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(obj));
   }
+}
+
+function isRemoteSyncMode() {
+  return Boolean(ws && ws.readyState === WebSocket.OPEN && !isMasterClient);
+}
+
+function sendRemoteCmd(cmd, payload = {}) {
+  wsSend({ type: 'remote_cmd', cmd, ...payload });
 }
 
 function sendRigUpdate() {
@@ -447,20 +582,264 @@ function sendRigUpdate() {
   });
 }
 
+function updateRoleUI() {
+  const pill = document.getElementById('remoteModePill');
+  if (pill) pill.hidden = isMasterClient;
+  document.body.dataset.remote = isMasterClient ? 'false' : 'true';
+  updateLanButtonBadge();
+}
+
+function syncShowControlsFromEngine() {
+  backdropPatternSelect.value = String(engine.settings.backdropPattern ?? -1);
+  movePatternSelect.value = String(engine.settings.movePattern ?? -1);
+  idleModeSelect.value = engine.settings.idleMode || 'chill';
+  idleColorSelect.value = engine.settings.idleColor || 'auto';
+  syncIdleColorRow();
+  syncSlider('slIntensity', 'outIntensity', Math.round((engine.settings.intensity ?? 1) * 100));
+  syncSlider('slHaze', 'outHaze', Math.round((engine.settings.haze ?? 0.65) * 100));
+  syncSlider('slStrobeAmt', 'outStrobeAmt', Math.round((engine.settings.strobeAmt ?? 0.55) * 100));
+  syncSlider('slMoveSpeed', 'outMoveSpeed', Math.round((engine.settings.moveSpeed ?? 0.6) * 100));
+  syncSlider('slMoveSize', 'outMoveSize', Math.round((engine.settings.moveSize ?? 0.6) * 100));
+  syncSlider('slSens', 'outSens', Math.round((engine.settings.sensitivity ?? 0.55) * 100));
+  syncSlider('slReflect', 'outReflect', Math.round((engine.settings.reflect ?? 0.6) * 100));
+
+  document.getElementById('chkLedwall').checked = engine.settings.ledwall !== false;
+  document.getElementById('chkTruss').checked = engine.settings.truss !== false;
+  document.getElementById('chkBooth').checked = engine.settings.booth !== false;
+  document.getElementById('chkCrowd').checked = engine.settings.crowd !== false;
+  document.getElementById('chkStrobe').checked = engine.settings.strobeEn !== false;
+  document.getElementById('lockBpmBtn').classList.toggle('btn-active', Boolean(engine.settings.bpmLock));
+
+  renderColorMixer();
+  renderPalettes();
+}
+
+function pushSyncState(immediate = false) {
+  if (!isMasterClient || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const sendNow = () => {
+    wsSend({
+      type: 'sync_state',
+      running: Boolean(engine.running),
+      audioMode: engine.audioMode || 'demo',
+      demoBpm: engine.demoBpm || 128,
+      bpm: engine.bpm,
+      bpmLock: Boolean(engine.settings.bpmLock),
+      blackout: Boolean(engine.blackout),
+      freeze: Boolean(engine.freeze),
+      holdStrobe: Boolean(engine.holdStrobe),
+      holdBlinder: Boolean(engine.holdBlinder),
+      testScene: engine.testScene || 'off',
+      settings: { ...engine.settings },
+    });
+  };
+  clearTimeout(syncPushTimer);
+  if (immediate) sendNow();
+  else syncPushTimer = setTimeout(sendNow, 35);
+}
+
+function applySyncState(st) {
+  if (!st || isMasterClient) return;
+  engine.running = Boolean(st.running);
+  engine.audioMode = st.audioMode || 'demo';
+  engine.demoBpm = Number(st.demoBpm) || 128;
+  if (Number.isFinite(st.bpm)) {
+    engine.bpm = st.bpm;
+    engine.period = 60 / Math.max(40, st.bpm);
+  }
+  engine.blackout = Boolean(st.blackout);
+  engine.freeze = Boolean(st.freeze);
+  engine.holdStrobe = Boolean(st.holdStrobe);
+  engine.holdBlinder = Boolean(st.holdBlinder);
+  engine.testScene = st.testScene || 'off';
+  if (st.settings && typeof st.settings === 'object') {
+    Object.assign(engine.settings, st.settings);
+  }
+  if (typeof st.bpmLock === 'boolean') {
+    engine.settings.bpmLock = st.bpmLock;
+  }
+
+  padBlackout.classList.toggle('active', engine.blackout);
+  padFreeze.classList.toggle('active', engine.freeze);
+  padStrobe.classList.toggle('active', engine.holdStrobe);
+  padBlinder.classList.toggle('active', engine.holdBlinder);
+  syncShowRunUI();
+  setAudioButtons(engine.audioMode);
+  syncShowControlsFromEngine();
+}
+
+function handleRemoteCmd(msg) {
+  if (!isMasterClient || !msg || !msg.cmd) return;
+  switch (msg.cmd) {
+    case 'set_running':
+      setShowRunning(Boolean(msg.running));
+      break;
+    case 'drop':
+      engine.triggerDrop();
+      wsSend({ type: 'os2l_btn', name: 'DROP', state: 'on' });
+      break;
+    case 'hold_strobe':
+      setHoldStrobe(Boolean(msg.on));
+      break;
+    case 'hold_blinder':
+      setHoldBlinder(Boolean(msg.on));
+      break;
+    case 'toggle_blackout':
+      toggleBlackout();
+      break;
+    case 'toggle_freeze':
+      toggleFreeze();
+      break;
+    case 'next_look':
+      engine.nextLook();
+      pushSyncState(true);
+      break;
+    case 'new_song':
+      triggerNewSong();
+      break;
+    case 'tap_bpm':
+      engine.tapBpm();
+      pushSyncState(true);
+      break;
+    case 'half_bpm':
+      engine.bpm = Math.max(60, engine.bpm * 0.5);
+      engine.period = 60 / engine.bpm;
+      pushSyncState(true);
+      break;
+    case 'dbl_bpm':
+      engine.bpm = Math.min(200, engine.bpm * 2);
+      engine.period = 60 / engine.bpm;
+      pushSyncState(true);
+      break;
+    case 'toggle_bpm_lock':
+      engine.settings.bpmLock = !engine.settings.bpmLock;
+      document.getElementById('lockBpmBtn').classList.toggle('btn-active', engine.settings.bpmLock);
+      pushSyncState(true);
+      break;
+    case 'set_test_scene': {
+      const next = String(msg.scene || 'off');
+      if (next !== 'off') dmxEngine.clearTestPose();
+      engine.setTestScene(next);
+      syncShowRunUI();
+      pushSyncState(true);
+      break;
+    }
+    case 'set_demo_audio': {
+      const bpm = Number(msg.bpm) === 142 ? 142 : 128;
+      engine.useDemoMode(bpm);
+      setAudioButtons('demo');
+      setShowRunning(true);
+      pushSyncState(true);
+      break;
+    }
+    case 'locate_fixture':
+      if (msg.id) dmxEngine.locateFixture(String(msg.id), Number(msg.ms) || 2000);
+      break;
+    case 'patch_show_settings':
+      if (msg.settings && typeof msg.settings === 'object') {
+        Object.assign(engine.settings, msg.settings);
+        syncShowControlsFromEngine();
+        wsSend({ type: 'save_config', show: engine.settings });
+        pushSyncState(false);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+function triggerLocateFixture(fx, ms = 2000) {
+  if (!fx) return;
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('locate_fixture', { id: fx.id, ms });
+  } else {
+    dmxEngine.locateFixture(fx.id, ms);
+  }
+}
+
 function connectWs() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}`);
   ws.addEventListener('open', () => {
-    wsSend({ type: 'hello', role: 'dashboard' });
-    sendRigUpdate();
+    wsSend({ type: 'hello', role: 'dashboard', preferRemote: preferRemoteMode });
   });
   ws.addEventListener('message', (ev) => {
     try {
       const msg = JSON.parse(ev.data);
       if (msg.type === 'hw_status') {
         latestHwStatus = msg.status;
+        if (typeof msg.status?.remoteClients === 'number') {
+          remoteClientsCount = msg.status.remoteClients;
+        }
+        if (msg.status?.network) {
+          latestNetworkInfo = msg.status.network;
+          if (lanDialog?.open) renderLanDialog(latestNetworkInfo);
+        }
+        updateLanButtonBadge();
         updateHwStatusUI(msg.status);
+      } else if (msg.type === 'role_state') {
+        const wasMaster = isMasterClient;
+        isMasterClient = Boolean(msg.isMaster);
+        remoteClientsCount = Number(msg.remoteClients) || 0;
+        updateRoleUI();
+        if (isMasterClient) {
+          sendRigUpdate();
+          pushSyncState(true);
+        } else if (wasMaster) {
+          // Switched cleanly to Remote Control mode following PC Master
+          dmxEngine.clearTestPose();
+        }
+      } else if (msg.type === 'request_sync') {
+        if (isMasterClient) {
+          sendRigUpdate();
+          pushSyncState(true);
+        }
+      } else if (msg.type === 'sync_state') {
+        applySyncState(msg);
+      } else if (msg.type === 'remote_cmd') {
+        handleRemoteCmd(msg);
+      } else if (msg.type === 'frame') {
+        if (!isMasterClient && msg.frame) {
+          latestFrame = msg.frame;
+        }
+      } else if (msg.type === 'rig') {
+        if (Array.isArray(msg.fixtures)) {
+          engine.fixtures = msg.fixtures.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
+          engine.act.fill(1);
+          if (appConfig) appConfig.rigFixtures = engine.fixtures;
+          if (selectedFixtureId && !engine.fixtures.some(f => f.id === selectedFixtureId)) {
+            selectedFixtureId = null;
+            renderer.selectedIdx = -1;
+          } else if (selectedFixtureId) {
+            renderer.selectedIdx = engine.fixtures.findIndex(f => f.id === selectedFixtureId);
+          }
+          renderFixtureInspector();
+          renderUnifiedDmxList();
+          updateEditorToolbarState();
+        }
+        if (typeof msg.logoUrl === 'string') {
+          if (appConfig) appConfig.logoUrl = msg.logoUrl;
+          renderer.setLogo(msg.logoUrl);
+        }
+      } else if (msg.type === 'config_sync' && msg.config) {
+        appConfig = msg.config;
+        if (msg.config.customProfiles) {
+          customProfiles = msg.config.customProfiles;
+          fetchProfiles();
+        }
+        rebuildRigPresetOptions();
+        if (msg.config.show) {
+          Object.assign(engine.settings, msg.config.show);
+          syncRigPresetValue(engine.settings.preset || 'mobile_dj');
+          syncShowControlsFromEngine();
+        }
+        if (Array.isArray(msg.config.rigFixtures)) {
+          engine.fixtures = msg.config.rigFixtures.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
+          engine.act.fill(1);
+          renderFixtureInspector();
+          renderUnifiedDmxList();
+          updateEditorToolbarState();
+        }
       }
     } catch (_) {}
   });
@@ -622,7 +1001,12 @@ function persistRig(immediate = false) {
 }
 
 function persistShowConfig() {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('patch_show_settings', { settings: { ...engine.settings } });
+    return;
+  }
   wsSend({ type: 'save_config', show: engine.settings });
+  pushSyncState(false);
 }
 
 function persistMidiConfig() {
@@ -1165,7 +1549,7 @@ document.getElementById('inspAutoAddrBtn').addEventListener('click', () => {
 document.getElementById('inspLocateBtn').addEventListener('click', () => {
   const fx = getSelectedFixture();
   if (!fx) return;
-  dmxEngine.locateFixture(fx.id, 2000);
+  triggerLocateFixture(fx, 2000);
   showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
 });
 
@@ -1356,7 +1740,7 @@ function renderUnifiedDmxList() {
       testBtn.textContent = 'Test';
       testBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        dmxEngine.locateFixture(fx.id, 2000);
+        triggerLocateFixture(fx, 2000);
         showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
       });
 
@@ -1407,7 +1791,7 @@ function renderUnifiedDmxList() {
         btn.className = 'btn-sm';
         btn.textContent = 'Test';
         btn.addEventListener('click', () => {
-          dmxEngine.locateFixture(fx.id, 2000);
+          triggerLocateFixture(fx, 2000);
           showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
         });
         row.append(left, btn);
@@ -2042,9 +2426,14 @@ function syncShowRunUI() {
 }
 
 function setShowRunning(on) {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('set_running', { running: Boolean(on) });
+    return;
+  }
   engine.setRunning(on);
   if (!on) dmxEngine.clearTestPose();
   syncShowRunUI();
+  pushSyncState(true);
   showToast(on ? t('toast.show_started') : t('toast.show_stopped'));
 }
 
@@ -2053,9 +2442,14 @@ showRunBtn.addEventListener('click', () => setShowRunning(!engine.running));
 testSceneBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     const next = btn.dataset.testScene || 'off';
+    if (isRemoteSyncMode()) {
+      sendRemoteCmd('set_test_scene', { scene: next });
+      return;
+    }
     if (next !== 'off') dmxEngine.clearTestPose();
     engine.setTestScene(next);
     syncShowRunUI();
+    pushSyncState(true);
     showToast(next === 'off' ? t('toast.test_scene_off') : `${t('ed.test_scenes_label')} ${btn.textContent}`);
   });
 });
@@ -2063,10 +2457,15 @@ testSceneBtns.forEach(btn => {
 syncShowRunUI();
 
 document.getElementById('btnSystemAudio').addEventListener('click', async () => {
+  if (isRemoteSyncMode() || !navigator.mediaDevices?.getDisplayMedia) {
+    showToast(t('remote.audio_on_pc'));
+    return;
+  }
   try {
     await engine.startSystemAudio();
     setAudioButtons('system');
     setShowRunning(true);
+    pushSyncState(true);
     showToast('System- / DJ-Audio verbunden!');
   } catch (err) {
     showToast(err.message || 'System-Audio abgebrochen');
@@ -2074,12 +2473,17 @@ document.getElementById('btnSystemAudio').addEventListener('click', async () => 
 });
 
 document.getElementById('btnMicAudio').addEventListener('click', async () => {
+  if (isRemoteSyncMode() || !navigator.mediaDevices?.getUserMedia) {
+    showToast(t('remote.audio_on_pc'));
+    return;
+  }
   try {
     const devId = document.getElementById('audioDeviceSelect').value;
     await engine.startMicAudio(devId);
     await populateAudioDevices();
     setAudioButtons('mic');
     setShowRunning(true);
+    pushSyncState(true);
     showToast('Audio-Eingang / Line-In aktiv!');
   } catch (err) {
     showToast('Audio-Eingang Fehler: ' + (err.message || err));
@@ -2087,14 +2491,24 @@ document.getElementById('btnMicAudio').addEventListener('click', async () => {
 });
 
 document.getElementById('btnDemoAudio').addEventListener('click', () => {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('set_demo_audio', { bpm: 128 });
+    return;
+  }
   engine.useDemoMode(128);
   setAudioButtons('demo');
   setShowRunning(true);
+  pushSyncState(true);
 });
 document.getElementById('btnDemoFast').addEventListener('click', () => {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('set_demo_audio', { bpm: 142 });
+    return;
+  }
   engine.useDemoMode(142);
   setAudioButtons('demo');
   setShowRunning(true);
+  pushSyncState(true);
 });
 
 // ---------------------------------------------------------------------------
@@ -2261,12 +2675,8 @@ document.getElementById('openVisualBtn').addEventListener('click', () => {
 
 document.getElementById('copyObsBtn').addEventListener('click', async () => {
   const url = `${location.origin}/backdrop`;
-  try {
-    await navigator.clipboard.writeText(url);
-    showToast(`Beamer-Visual URL kopiert: ${url}`);
-  } catch (_) {
-    showToast(`Beamer-Visual URL: ${url}`);
-  }
+  const ok = await copyTextReliable(url);
+  showToast(ok ? `Beamer-Visual URL kopiert: ${url}` : `Beamer-Visual URL: ${url}`);
 });
 
 // ---------------------------------------------------------------------------
@@ -2322,7 +2732,7 @@ edUndoBtn.addEventListener('click', () => {
 edLocateBtn.addEventListener('click', () => {
   const fx = getSelectedFixture();
   if (!fx) return;
-  dmxEngine.locateFixture(fx.id, 2000);
+  triggerLocateFixture(fx, 2000);
   showToast(`Test-Flash 2s auf ${fx.name} (DMX ${fx.addr})`);
 });
 edDupBtn.addEventListener('click', duplicateSelectedFixture);
@@ -2548,25 +2958,51 @@ const padBlackout = document.getElementById('padBlackout');
 const padFreeze = document.getElementById('padFreeze');
 
 function setHoldStrobe(on) {
+  if (isRemoteSyncMode()) {
+    padStrobe.classList.toggle('active', on);
+    sendRemoteCmd('hold_strobe', { on });
+    return;
+  }
   engine.holdStrobe = on;
   padStrobe.classList.toggle('active', on);
   wsSend({ type: 'os2l_btn', name: 'STROBE', state: on ? 'on' : 'off' });
+  pushSyncState(true);
 }
 function setHoldBlinder(on) {
+  if (isRemoteSyncMode()) {
+    padBlinder.classList.toggle('active', on);
+    sendRemoteCmd('hold_blinder', { on });
+    return;
+  }
   engine.holdBlinder = on;
   padBlinder.classList.toggle('active', on);
   wsSend({ type: 'os2l_btn', name: 'BLINDER', state: on ? 'on' : 'off' });
+  pushSyncState(true);
 }
 function toggleBlackout() {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('toggle_blackout');
+    return;
+  }
   engine.blackout = !engine.blackout;
   padBlackout.classList.toggle('active', engine.blackout);
   wsSend({ type: 'os2l_btn', name: 'BLACKOUT', state: engine.blackout ? 'on' : 'off' });
+  pushSyncState(true);
 }
 function toggleFreeze() {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('toggle_freeze');
+    return;
+  }
   engine.freeze = !engine.freeze;
   padFreeze.classList.toggle('active', engine.freeze);
+  pushSyncState(true);
 }
 function triggerNewSong() {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('new_song');
+    return;
+  }
   if (engine.settings.palette !== -1) {
     engine.settings.palette = -1;
     persistShowConfig();
@@ -2574,34 +3010,78 @@ function triggerNewSong() {
   engine.newSong('manual');
   renderColorMixer();
   renderPalettes();
+  pushSyncState(true);
+}
+
+function bindHoldPad(el, onChange) {
+  let held = false;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    onChange(false);
+  };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    held = true;
+    try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    onChange(true);
+  });
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('lostpointercapture', release);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
 document.getElementById('padDrop').addEventListener('click', () => {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('drop');
+    return;
+  }
   engine.triggerDrop();
   wsSend({ type: 'os2l_btn', name: 'DROP', state: 'on' });
 });
-padStrobe.addEventListener('pointerdown', () => setHoldStrobe(true));
-padStrobe.addEventListener('pointerup', () => setHoldStrobe(false));
-padStrobe.addEventListener('pointerleave', () => { if (engine.holdStrobe) setHoldStrobe(false); });
-padBlinder.addEventListener('pointerdown', () => setHoldBlinder(true));
-padBlinder.addEventListener('pointerup', () => setHoldBlinder(false));
-padBlinder.addEventListener('pointerleave', () => { if (engine.holdBlinder) setHoldBlinder(false); });
-document.getElementById('padNextLook').addEventListener('click', () => engine.nextLook());
+bindHoldPad(padStrobe, setHoldStrobe);
+bindHoldPad(padBlinder, setHoldBlinder);
+document.getElementById('padNextLook').addEventListener('click', () => {
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('next_look');
+    return;
+  }
+  engine.nextLook();
+  pushSyncState(true);
+});
 document.getElementById('padNewSong').addEventListener('click', triggerNewSong);
 padBlackout.addEventListener('click', toggleBlackout);
 padFreeze.addEventListener('click', toggleFreeze);
 
-document.getElementById('tapBtn').addEventListener('click', () => engine.tapBpm());
-document.getElementById('halfBpmBtn').addEventListener('click', () => { engine.bpm = Math.max(60, engine.bpm * 0.5); engine.period = 60 / engine.bpm; });
-document.getElementById('dblBpmBtn').addEventListener('click', () => { engine.bpm = Math.min(200, engine.bpm * 2); engine.period = 60 / engine.bpm; });
+document.getElementById('tapBtn').addEventListener('click', () => {
+  if (isRemoteSyncMode()) { sendRemoteCmd('tap_bpm'); return; }
+  engine.tapBpm();
+  pushSyncState(true);
+});
+document.getElementById('halfBpmBtn').addEventListener('click', () => {
+  if (isRemoteSyncMode()) { sendRemoteCmd('half_bpm'); return; }
+  engine.bpm = Math.max(60, engine.bpm * 0.5);
+  engine.period = 60 / engine.bpm;
+  pushSyncState(true);
+});
+document.getElementById('dblBpmBtn').addEventListener('click', () => {
+  if (isRemoteSyncMode()) { sendRemoteCmd('dbl_bpm'); return; }
+  engine.bpm = Math.min(200, engine.bpm * 2);
+  engine.period = 60 / engine.bpm;
+  pushSyncState(true);
+});
 document.getElementById('lockBpmBtn').addEventListener('click', (e) => {
+  if (isRemoteSyncMode()) { sendRemoteCmd('toggle_bpm_lock'); return; }
   engine.settings.bpmLock = !engine.settings.bpmLock;
   e.target.classList.toggle('btn-active', engine.settings.bpmLock);
+  pushSyncState(true);
 });
 
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
-  if (builderDialog.open || guideDialog.open) return;
+  if (builderDialog.open || guideDialog.open || lanDialog.open) return;
 
   // Dedicated EDITOR keyboard shortcuts
   if (appMode === 'editor') {
@@ -2631,14 +3111,24 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (e.repeat) return;
-  if (e.code === 'Space') { e.preventDefault(); engine.triggerDrop(); }
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (isRemoteSyncMode()) sendRemoteCmd('drop');
+    else { engine.triggerDrop(); wsSend({ type: 'os2l_btn', name: 'DROP', state: 'on' }); }
+  }
   else if (e.key === 's' || e.key === 'S') setHoldStrobe(true);
   else if (e.key === 'f' || e.key === 'F') setHoldBlinder(true);
   else if (e.key === 'b' || e.key === 'B') toggleBlackout();
   else if (e.key === 'p' || e.key === 'P') toggleFreeze();
-  else if (e.key === 'n' || e.key === 'N') engine.nextLook();
+  else if (e.key === 'n' || e.key === 'N') {
+    if (isRemoteSyncMode()) sendRemoteCmd('next_look');
+    else { engine.nextLook(); pushSyncState(true); }
+  }
   else if (e.key === 'g' || e.key === 'G') triggerNewSong();
-  else if (e.key === 't' || e.key === 'T') engine.tapBpm();
+  else if (e.key === 't' || e.key === 'T') {
+    if (isRemoteSyncMode()) sendRemoteCmd('tap_bpm');
+    else { engine.tapBpm(); pushSyncState(true); }
+  }
 });
 
 window.addEventListener('keyup', (e) => {
@@ -2686,6 +3176,9 @@ function stepAndDispatch() {
   const dt = (now - lastEngineMs) / 1000;
   lastEngineMs = now;
 
+  // In Wi-Fi Remote mode, PC Master drives ShowEngine, DMX, MIDI & Visual frames!
+  if (!isMasterClient) return;
+
   const frame = engine.step(dt);
   latestFrame = frame;
 
@@ -2715,9 +3208,10 @@ function stepAndDispatch() {
     }
   }
 
-  // 3. Relay live frame to /backdrop & /visual WebSocket windows (~40 Hz)
+  // 3. Relay live frame to /backdrop, /visual & connected Wi-Fi remotes (~40 Hz)
   const visCount = latestHwStatus?.visualClients || 0;
-  if (visCount > 0 && now - lastWsFrameSent >= 20) {
+  const remCount = latestHwStatus?.remoteClients || 0;
+  if ((visCount > 0 || remCount > 0) && now - lastWsFrameSent >= 20) {
     lastWsFrameSent = now;
     wsSend({ type: 'frame', frame });
   }
@@ -2726,6 +3220,9 @@ function stepAndDispatch() {
 function paintUI() {
   const frame = latestFrame;
   if (frame) {
+    if (!isMasterClient && appConfig) {
+      dmxEngine.compute(frame, engine.fixtures, profileMap);
+    }
     renderer.render(frame, engine.fixtures);
 
     beatLed.classList.toggle('on', frame.beatPulse > 0.45);
@@ -2776,7 +3273,10 @@ function paintUI() {
             : engine.audioMode === 'mic' ? 'Line-In'
               : `Demo ${engine.demoBpm} BPM`;
       const moveStr = engine.running && frame.movePatternName ? ` • ${frame.movePatternName}` : '';
-      previewStatus.textContent = `${modeStr}${moveStr} • Visual-Clients: ${visCount}`;
+      const prefix = isMasterClient ? '' : `${t('remote.pill')} • `;
+      const remCount = latestHwStatus?.remoteClients || 0;
+      const remStr = isMasterClient && remCount > 0 ? ` • Remote: ${remCount}` : '';
+      previewStatus.textContent = `${prefix}${modeStr}${moveStr} • Visuals: ${visCount}${remStr}`;
     }
 
     if (midiCtrl) {

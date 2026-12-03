@@ -32,8 +32,9 @@ Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekord
    node server.js
    ```
 3. Der Browser öffnet das **Live-Dashboard** auf `http://localhost:8765`.
-4. **Vollbild-Visual für Beamer / LED-Wand:** Öffne `http://localhost:8765/backdrop` (oder `/wall`) und ziehe das Fenster auf den zweiten Monitor / Beamer (Doppelklick oder `F` = randloses Vollbild).
-5. **Virtuelle Bühne (Stream / OBS):** Öffne `http://localhost:8765/visual` oder binde `/backdrop` bzw. `/visual` direkt als **OBS Browser-Quelle** (1920×1080) ein.
+4. **Handy / Tablet im selben WLAN:** Klicke oben auf **„Handy / WLAN“** und scanne den QR-Code (oder öffne die im Terminal angezeigte `http://<PC-IP>:8765` Adresse). Bei laufender PC-Show schaltet das Handy automatisch in die **Live-Fernsteuerung** (Pads, Farben, Intensität, Tempo, DMX & Editor).
+5. **Vollbild-Visual für Beamer / LED-Wand:** Öffne `http://localhost:8765/backdrop` (oder `/wall`) und ziehe das Fenster auf den zweiten Monitor / Beamer (Doppelklick oder `F` = randloses Vollbild).
+6. **Virtuelle Bühne (Stream / OBS):** Öffne `http://localhost:8765/visual` oder binde `/backdrop` bzw. `/visual` direkt als **OBS Browser-Quelle** (1920×1080) ein.
 
 ---
 
@@ -81,4 +82,4 @@ npm test
 node tests/verify.mjs
 ```
 
-Beiträge (neue Fixture-Profile in `fixtures/`, Bugfixes, Übersetzungen, Features) sind herzlich willkommen — siehe [CONTRIBUTING.md](./CONTRIBUTING.md).
+**Jeder Beitrag ist herzlich willkommen — ausdrücklich auch neue Funktionen, Ideen und größere Erweiterungen!** Egal ob neue Show-/Bewegungsmuster, Visuals, Hardware-/Protokoll-Anbindungen, UI-/Mobile-Verbesserungen, neue Fixture-Profile in `fixtures/`, Übersetzungen, Dokumentation oder Bugfixes: Öffne einfach ein Issue oder einen Pull Request — alle Details findest du in [CONTRIBUTING.md](./CONTRIBUTING.md).
