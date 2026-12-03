@@ -21,7 +21,7 @@ You don't need to be a DMX expert or write massive PRs to help — every contrib
 
 ## Contributing Features & Code
 
-1. **Fork & Branch:** Create a feature or fix branch from `main`.
+1. **Fork & Branch:** Create a feature or fix branch from `master`.
 2. **Keep it Zero-Dependency & Local-First:** TaktLux intentionally runs with a zero-dependency Node.js backend (`server.js`) and vanilla ES modules (`public/js/`) — no build step, no cloud, no accounts. Please avoid introducing external npm packages unless discussed in an issue first.
 3. **Add/Update Translations:** When adding visible UI text, add both `de` and `en` keys in `public/js/i18n.js` (the test suite checks key parity automatically).
 4. **Run the Verification Suite:** Make sure all checks pass locally before opening your PR:

@@ -1562,9 +1562,76 @@ dialog::backdrop {
   gap: 6px;
 }
 
+/* Live Cues / Favorite Looks Grid */
+.cue-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cue-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px;
+  background: var(--bg-0);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  text-align: left;
+  min-inline-size: 0;
+}
+
+.cue-btn.active {
+  background: var(--bg-3);
+  border-color: var(--accent);
+}
+
+.cue-grid.save-armed .cue-btn {
+  border-style: dashed;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.cue-swatch-bar {
+  display: block;
+  inline-size: 100%;
+  block-size: 5px;
+  border-radius: 99px;
+}
+
+.cue-btn-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.cue-btn-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cue-btn kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  flex-shrink: 0;
+}
+
 /* Mobile & Touch Responsive Ergonomics */
 @media (hover: none) {
-  .pad kbd { display: none; }
+  .pad kbd,
+  .cue-btn kbd { display: none; }
 }
 
 @media (max-width: 720px) {
@@ -1627,6 +1694,14 @@ dialog::backdrop {
   .pad {
     min-block-size: 64px;
     font-size: 13px;
+  }
+
+  .cue-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cue-btn {
+    min-block-size: 52px;
   }
 
   .tab-btn,

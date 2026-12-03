@@ -64,6 +64,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 // ---------------------------------------------------------------------------
@@ -135,6 +136,7 @@ function defaultConfig() {
     rigFixtures: [],
     savedRigs: {},
     customProfiles: {},
+    liveCues: null,
     logoUrl: '',
   };
 }
@@ -887,6 +889,7 @@ function handleWsMessage(client, raw) {
       if (Array.isArray(msg.rigFixtures)) appConfig.rigFixtures = msg.rigFixtures;
       if (msg.savedRigs && typeof msg.savedRigs === 'object') appConfig.savedRigs = msg.savedRigs;
       if (msg.customProfiles && typeof msg.customProfiles === 'object') appConfig.customProfiles = msg.customProfiles;
+      if (Array.isArray(msg.liveCues)) appConfig.liveCues = msg.liveCues;
       saveConfig();
       broadcast({ type: 'config_sync', config: appConfig }, client, 'dashboard');
       break;
@@ -1035,6 +1038,7 @@ const server = http.createServer(async (req, res) => {
       rigFixtures: appConfig.rigFixtures,
       savedRigs: appConfig.savedRigs,
       customProfiles: appConfig.customProfiles,
+      liveCues: appConfig.liveCues,
       midi: appConfig.midi,
       os2l: appConfig.os2l,
       artnet: appConfig.artnet,
@@ -1056,6 +1060,7 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(body.rigFixtures)) appConfig.rigFixtures = body.rigFixtures;
       if (body.savedRigs && typeof body.savedRigs === 'object') appConfig.savedRigs = { ...appConfig.savedRigs, ...body.savedRigs };
       if (body.customProfiles && typeof body.customProfiles === 'object') appConfig.customProfiles = { ...appConfig.customProfiles, ...body.customProfiles };
+      if (Array.isArray(body.liveCues)) appConfig.liveCues = body.liveCues;
       if (body.midi) appConfig.midi = { ...appConfig.midi, ...body.midi };
       if (body.os2l) appConfig.os2l = { ...appConfig.os2l, ...body.os2l };
       if (body.artnet) appConfig.artnet = { ...appConfig.artnet, ...body.artnet };

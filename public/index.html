@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#121317">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
   <title>TAKTLUX — DJ Light & Visual Controller (DMX / Wolfmix / Visuals)</title>
   <link rel="stylesheet" href="/css/app.css">
 </head>
@@ -41,6 +47,7 @@
 
       <button type="button" class="btn-primary btn-sm" id="openBackdropBtn" data-i18n="top.backdrop" title="Reines Vollbild-Visual für Beamer / LED-Wand">Beamer-Visual</button>
       <button type="button" class="btn-sm" id="openLanBtn" data-i18n="top.lan" title="Mit Handy oder Tablet im selben WLAN verbinden (QR-Code)">Handy / WLAN</button>
+      <button type="button" class="btn-sm" id="wakeLockBtn" aria-pressed="false" data-i18n="top.wake_lock" title="Bildschirm während der Show wach halten">Wach</button>
       <button type="button" class="btn-sm" id="openGuideBtn" data-i18n="top.guide">Guide</button>
       <button type="button" class="btn-sm" id="langToggleBtn" title="Sprache wechseln / Switch language (DE / EN)">DE | EN</button>
     </div>
@@ -479,6 +486,17 @@
 
         <div class="card">
           <div class="card-header">
+            <h2 class="card-title" data-i18n="live.cues_title">Live Cues (Favoriten)</h2>
+            <div class="row-inline">
+              <button type="button" class="btn-sm" id="cueSaveModeBtn" aria-pressed="false" data-i18n="live.cues_save">Speichern</button>
+              <button type="button" class="btn-sm" id="cueResetBtn" data-i18n="live.cues_reset" title="Standard-Cues wiederherstellen">Reset</button>
+            </div>
+          </div>
+          <div class="cue-grid" id="liveCueGrid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
             <h2 class="card-title" data-i18n="live.colors_title">Live Farben (1–3 Farben)</h2>
             <span style="font-size:12px;color:var(--text-dim)" id="colorModeLabel">Auto (pro Song)</span>
           </div>
@@ -748,10 +766,13 @@
       <div class="hint-box">
         <strong data-i18n="lan.how_title">So funktioniert die Steuerung vom Handy:</strong>
         <ol>
-          <li data-i18n="lan.how_1">Handy und PC müssen im <strong>selben WLAN</strong> verbunden sein.</li>
-          <li data-i18n="lan.how_2">QR-Code scannen oder die Adresse oben im Handy-Browser öffnen — bei laufender PC-Show schaltet das Handy automatisch in die <strong>Live-Fernsteuerung</strong> (Pads, Farben, Intensität, Tempo, DMX &amp; Editor).</li>
-          <li data-i18n="lan.how_3">Falls die Seite auf dem Handy nicht lädt: In der <strong>Windows-Firewall</strong> den Zugriff für Node.js im <strong>Privaten Netzwerk</strong> zulassen (Port 8765).</li>
+          <li data-i18n="lan.how_1">Handy und PC müssen im selben WLAN verbunden sein.</li>
+          <li data-i18n="lan.how_2">QR-Code scannen oder die Adresse oben im Handy-Browser öffnen — bei laufender PC-Show schaltet das Handy automatisch in die Live-Fernsteuerung (Pads, Farben, Intensität, Tempo, DMX &amp; Editor).</li>
+          <li data-i18n="lan.how_3">Falls die Seite auf dem Handy nicht lädt: In der Windows-Firewall den Zugriff für Node.js im Privaten Netzwerk zulassen (Port 8765).</li>
         </ol>
+        <div class="row-inline" style="margin-top:10px">
+          <button type="button" class="btn-sm" id="lanCopyFirewallBtn" data-i18n="lan.copy_firewall">Windows-Firewall-Befehl kopieren</button>
+        </div>
       </div>
     </div>
   </dialog>

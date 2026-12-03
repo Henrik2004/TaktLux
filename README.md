@@ -1,12 +1,20 @@
 # TAKTLUX — Open-Source DJ Lightshow & Visual Controller
 
-Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekordbox, Serato DJ, VirtualDJ, Traktor, djay, Engine DJ, Ableton, CDJs & Mischpulte**) mit direkter Ausgabe über **USB-DMX**, **Art-Net UDP**, **Wolfmix W1 (OS2L & MIDI)** sowie synchronen **Vollbild-Visuals** für Beamer, LED-Wände und OBS Studio.
+[![CI](https://github.com/Henrik2004/TaktLux/actions/workflows/ci.yml/badge.svg)](https://github.com/Henrik2004/TaktLux/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-amber.svg)](./LICENSE)
+[![Node.js >= 18](https://img.shields.io/badge/Node.js-%3E%3D18-22c55e.svg)](https://nodejs.org/)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0-191b21.svg)](./package.json)
 
-> **Lizenz:** GNU General Public License v3.0 ([LICENSE](./LICENSE)) — 100 % lokal, Zero-Dependency Node.js-Backend, keine Cloud, keine Accounts.
+Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekordbox, Serato DJ, VirtualDJ, Traktor, djay, Engine DJ, Ableton, CDJs & Mischpulte**) mit direkter Ausgabe über **USB-DMX**, **Art-Net UDP**, **sACN (E1.31)**, **Wolfmix W1 (OS2L & MIDI)**, **Handy-/Tablet-WLAN-Fernsteuerung** sowie synchronen **Vollbild-Visuals** für Beamer, LED-Wände und OBS Studio.
+
+> **Lizenz:** GNU General Public License v3.0 ([LICENSE](./LICENSE)) — 100 % lokal, Zero-Dependency Node.js-Backend, keine Cloud, keine Accounts. Siehe [CHANGELOG.md](./CHANGELOG.md) für alle Releases.
 
 ---
 
 ## Features
+
+- **Handy- & Tablet-Fernsteuerung im WLAN (QR-Code & PWA):** Steuere deine laufende PC-Show live vom Smartphone/Tablet im selben WLAN — mit integriertem Offline-QR-Code (**Handy / WLAN**), konfliktfreier Master/Remote-Synchronisation, Touch-optimierten Hold-Pads, Screen Wake Lock und *„Zum Startbildschirm hinzufügen“* (PWA).
+- **6 Speicherbare Live-Cues (Favoriten-Looks):** 6 Ein-Klick-Presets (`1`–`6` oder per Tap am Handy) für komplette Looks aus Farben, Bewegungsmuster, Tempo, Intensität & Strobo — live speicherbar und synchron zwischen PC und Handy.
 
 - **Unified Stage = DMX Modell & 2-Spalten-FOH-Editor (`LIVE | EDITOR`):** Jedes platzierte Fixture auf der virtuellen Bühne ist direkt mit seinem DMX-Profil, seiner Startadresse, Universe, Farbgruppe sowie individuellen **Pan/Tilt-Limits (Min/Max %)**, **Aufstellungs-Presets (Stehend / Hängend)**, **Invert Pan/Tilt** und **Dimmer-Limit** verknüpft — inklusive Drag & Drop aus der Bibliothek, Symmetrie-Spiegelung (`L ↔ R`), Auto-Patch, Undo und **festen Testbühnenbildern** (`Mitte`, `Fächer`, `Kreuz`, `Hoch`, `Publikum`, `Farb-ID`) zum Ausrichten.
 - **Standby & Pause-/Ambient-Modi („Bei Stille / Pause“):** Startet sauber im **Standby** (kein DMX-Signal bis zum Klick auf *Show starten* — ideal zum Patchen). Bei Musikpausen oder zwischen Songs wählst du zwischen *Ruhiges Zufallsprogramm (Slow Demo)*, *Letztes Programm weiterlaufen*, *Statisches Ambiente (mit Farbwechsel oder festen Farben)* oder *Ausblenden*.
@@ -27,10 +35,13 @@ Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekord
 ## Schnellstart
 
 1. **Voraussetzungen:** [Node.js](https://nodejs.org/) (v18+), optional Python 3 für die USB-DMX-Bridge (auf Windows ohne `pip`-Pakete; auf macOS/Linux optional `pip install pyserial`).
-2. Doppelklick auf **`start.bat`** oder im Terminal:
-   ```bash
-   node server.js
-   ```
+2. **Starten:**
+   - **Windows:** Doppelklick auf **`start.bat`**
+   - **macOS / Linux:** `./start.sh`
+   - **Oder direkt im Terminal:**
+     ```bash
+     node server.js
+     ```
 3. Der Browser öffnet das **Live-Dashboard** auf `http://localhost:8765`.
 4. **Handy / Tablet im selben WLAN:** Klicke oben auf **„Handy / WLAN“** und scanne den QR-Code (oder öffne die im Terminal angezeigte `http://<PC-IP>:8765` Adresse). Bei laufender PC-Show schaltet das Handy automatisch in die **Live-Fernsteuerung** (Pads, Farben, Intensität, Tempo, DMX & Editor).
 5. **Vollbild-Visual für Beamer / LED-Wand:** Öffne `http://localhost:8765/backdrop` (oder `/wall`) und ziehe das Fenster auf den zweiten Monitor / Beamer (Doppelklick oder `F` = randloses Vollbild).
@@ -69,6 +80,7 @@ Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekord
 - `P` — **Freeze**
 - `B` — **Blackout**
 - `T` — **Tap BPM**
+- `1`–`6` — **Live Cues (Favoriten-Looks)** direkt abrufen
 
 ---
 

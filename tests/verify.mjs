@@ -760,11 +760,14 @@ try {
 
   const base = `http://127.0.0.1:${TEST_PORT}`;
 
-  await test('HTTP routes /, /visual, /backdrop, /wall, /js/ticker-worker.js, /js/qrcode.js return 200', async () => {
-    for (const p of ['/', '/visual', '/backdrop', '/wall', '/js/ticker-worker.js', '/js/fixture-library.js', '/js/qrcode.js']) {
+  await test('HTTP routes /, /visual, /backdrop, /wall, /manifest.webmanifest, /icon.svg, /js/qrcode.js return 200', async () => {
+    for (const p of ['/', '/visual', '/backdrop', '/wall', '/manifest.webmanifest', '/icon.svg', '/js/ticker-worker.js', '/js/fixture-library.js', '/js/qrcode.js']) {
       const r = await fetch(base + p);
       assert.equal(r.status, 200, `Expected 200 for ${p}, got ${r.status}`);
     }
+    const mf = await (await fetch(base + '/manifest.webmanifest')).json();
+    assert.equal(mf.short_name, 'TAKTLUX');
+    assert.equal(mf.display, 'standalone');
   });
 
   await test('GET /api/network returns LAN URLs and QR Code generator builds valid ISO matrix + SVG', async () => {
@@ -834,6 +837,9 @@ try {
       rigFixtures: [
         { id: 'imp_1', name: 'Imported MH', t: 0, x: 0.3, y: 0.7, a: 270, profileId: 'moving_head', dmxEnabled: true, addr: 1 },
       ],
+      liveCues: [
+        { name: 'Test Cue 1', palette: -2, customColors: ['#ff0000', '#ffffff', '#0000ff'], customColorCount: 2, intensity: 0.9 },
+      ],
     };
     const rImp = await fetch(base + '/api/project/import', {
       method: 'POST',
@@ -849,6 +855,8 @@ try {
     assert.equal(exp.show.preset, 'club');
     assert.equal(exp.rigFixtures.length, 1);
     assert.equal(exp.rigFixtures[0].id, 'imp_1');
+    assert.equal(exp.liveCues.length, 1);
+    assert.equal(exp.liveCues[0].name, 'Test Cue 1');
   });
 
   await test('WebSocket dashboard -> visual frame relay + mock OS2L TCP beat work', async () => {

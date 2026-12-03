@@ -1,6 +1,6 @@
 {
   "name": "taktlux",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "license": "GPL-3.0-only",
   "description": "TaktLux — Open-Source Audio-Reactive DJ Lightshow, DMX & Visual Controller (USB-DMX, Art-Net, Wolfmix OS2L/MIDI)",
   "main": "server.js",

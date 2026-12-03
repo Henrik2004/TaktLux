@@ -1,0 +1,19 @@
+{
+  "name": "TAKTLUX — DJ Light & Visual Controller",
+  "short_name": "TAKTLUX",
+  "description": "Audio-reactive DJ lightshow, DMX512, Wolfmix & visual controller with Wi-Fi remote.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0b0d",
+  "theme_color": "#121317",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
