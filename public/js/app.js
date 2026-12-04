@@ -1385,7 +1385,8 @@ function formatChannelSummary(profile) {
     amber: 'Amb', uv: 'UV', pan: 'Pan', pan_fine: 'PanF', tilt: 'Tilt', tilt_fine: 'TiltF',
     speed: 'Spd', zoom: 'Zoom', strobe: 'Strb', color_wheel: 'ColW', gobo: 'Gobo',
     halogen_dim: 'Hal1', halogen_dim_2: 'Hal2', seg_r: 'SegR', seg_g: 'SegG', seg_b: 'SegB', seg_w: 'SegW',
-    laser_mode: 'LasM', laser_pattern: 'LasP', fog: 'Fog', fixed: 'Fix',
+    laser_mode: 'LasM', laser_pattern: 'LasP', fx_speed: 'FxSpd', fx_rotation: 'FxRot', fx_program: 'FxPrg',
+    fog: 'Fog', fixed: 'Fix',
   };
   return chs.slice(0, 8).map(c => short[c.role] || c.role).join(' · ') + (chs.length > 8 ? ` (+${chs.length - 8})` : '');
 }

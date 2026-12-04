@@ -321,7 +321,8 @@ export class DmxUniverseEngine {
           : clampByte(whiteMix * rgbScale * 255);
       const amberByte = clampByte(((col[0] * 0.75 + col[1] * 0.25) * rgbScale * 255) + ((frame.blinder || 0) * 140));
       const uvByte = clampByte((col[2] > 0.5 && col[0] > 0.3 ? col[2] * rgbScale * 220 : 0));
-      const strobeByte = isLoc ? 0 : ((frame.strobeVal || 0) > 0.15 ? clampByte(120 + frame.strobeVal * 135) : 0);
+      const isBlackout = !isLoc && !isPose && ((frame.black || 0) > 0.8 || (!isStrobing && dim <= 0.001));
+      const strobeByte = (isLoc || (frame.black || 0) > 0.8) ? 0 : ((frame.strobeVal || 0) > 0.15 ? Math.min(254, clampByte(120 + frame.strobeVal * 134)) : 0);
 
       // Halogen tungsten curve (6% pre-heat + 85% max safety cap)
       const halPreheat = (frame.black || 0) > 0.8 ? 0 : 15;
@@ -368,12 +369,73 @@ export class DmxUniverseEngine {
             break;
           }
           case 'strobe':        val = strobeByte; break;
-          case 'color_wheel':   val = clampByte(((frame.song || 1) % 7) * 35); break;
+          case 'color_wheel': {
+            if (hasDimmerCh) {
+              val = isLoc ? 0 : clampByte(((frame.song || 1) % 7) * 35);
+            } else if (isBlackout) {
+              val = 0;
+            } else if (isLoc) {
+              val = 32;
+            } else if (isStrobing) {
+              val = strobeWhite ? 32 : 0;
+            } else if (sat < 0.25) {
+              val = 32;
+            } else if (col[0] > 0.6 && col[1] < 0.35 && col[2] < 0.35) {
+              val = 12;
+            } else if (col[0] > 0.6 && col[1] >= 0.35 && col[2] < 0.35) {
+              val = 27;
+            } else if (col[1] > 0.6 && col[0] < 0.35 && col[2] < 0.35) {
+              val = 17;
+            } else if (col[2] > 0.6 && col[0] < 0.35 && col[1] < 0.35) {
+              val = 22;
+            } else {
+              val = 45 + ((((frame.look || 0) + (frame.song || 0)) % 8 + 8) % 8) * 24;
+            }
+            break;
+          }
           case 'gobo':          val = clampByte(((frame.look || 0) % 6) * 40); break;
           case 'halogen_dim':   val = Math.max(halPreheat, clampByte(halMain * halSplitL)); break;
           case 'halogen_dim_2': val = Math.max(halPreheat, clampByte(halMain * halSplitR)); break;
-          case 'laser_mode':    val = (isLoc || (frame.L || 0) > 0.42 || (frame.build || 0) > 0.3) ? 200 : 0; break;
+          case 'laser_mode': {
+            if (isBlackout) {
+              val = 0;
+            } else if (isLoc || frame.testScene) {
+              val = 200;
+            } else if ((frame.L || 0) > 0.42 || (frame.build || 0) > 0.3 || (frame.dropT ?? 99) < 8) {
+              val = 160 + ((((frame.look || 0) % 4) + 4) % 4) * 24;
+            } else {
+              val = 0;
+            }
+            break;
+          }
           case 'laser_pattern': val = clampByte(((frame.look || 0) % 16) * 16); break;
+          case 'fx_speed': {
+            if (isBlackout) val = 0;
+            else if (isLoc) val = 128;
+            else if (frame.staticIdle) val = 30;
+            else val = clampByte((0.20 + 0.70 * clamp(frame.L || 0.5, 0, 1)) * 255);
+            break;
+          }
+          case 'fx_rotation': {
+            if (isBlackout || frame.staticIdle) val = 0;
+            else if (isLoc) val = 64;
+            else {
+              const energy = clamp(frame.L || 0.5, 0.15, 1.0);
+              const dir = Math.floor((frame.beatNo || 0) / 8) % 2;
+              val = dir === 0
+                ? clampByte(25 + energy * 85)
+                : clampByte(145 + energy * 95);
+            }
+            break;
+          }
+          case 'fx_program': {
+            if (isBlackout) val = 0;
+            else if (isLoc) val = 15;
+            else if (isStrobing || (frame.blinder || 0) > 0.15) val = 15;
+            else if ((frame.dropT ?? 99) < 4) val = 15 + (((frame.beatNo || 0) % 8) * 10);
+            else val = 0;
+            break;
+          }
           case 'fog':           val = (isLoc || (frame.co2 || 0) > 0.35 || (frame.dropT ?? 99) < 1.2) ? 255 : 0; break;
           case 'fixed':         val = clampByte(ch.value ?? 0); break;
           case 'seg_r':

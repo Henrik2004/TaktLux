@@ -197,6 +197,82 @@ await test('parseOflFixture parses multi-mode 16-bit Moving Head JSON', () => {
   );
 });
 
+await test('parseOflFixture maps multi-effect DMX mode, rotation & speed (Showtec Dominator 9ch)', () => {
+  const dominatorOfl = {
+    name: 'Dominator',
+    manufacturer: 'Showtec',
+    categories: ['Laser', 'Color Changer'],
+    availableChannels: {
+      Programs: {
+        capabilities: [
+          { dmxRange: [0, 9], type: 'ShutterStrobe', shutterEffect: 'Closed' },
+          { dmxRange: [10, 219], type: 'Effect', effectName: 'Auto / Sound' },
+          { dmxRange: [220, 255], type: 'NoFunction', comment: 'DMX mode' },
+        ],
+      },
+      'Derby Colors': {
+        capabilities: [
+          { dmxRange: [0, 9], type: 'ShutterStrobe', shutterEffect: 'Closed' },
+          { dmxRange: [10, 14], type: 'ColorPreset', comment: 'Red' },
+        ],
+      },
+      'Derby Speed': { capability: { type: 'EffectSpeed' } },
+      'LED Strobe': {
+        capabilities: [
+          { dmxRange: [0, 6], type: 'ShutterStrobe', shutterEffect: 'Closed' },
+          { dmxRange: [7, 254], type: 'ShutterStrobe', shutterEffect: 'Strobe' },
+        ],
+      },
+      'LED Programs': {
+        capabilities: [
+          { dmxRange: [0, 9], type: 'ShutterStrobe', shutterEffect: 'Closed' },
+          { dmxRange: [10, 255], type: 'Effect', effectName: 'Program 1' },
+        ],
+      },
+      Laser: {
+        capabilities: [
+          { dmxRange: [0, 9], type: 'ShutterStrobe', shutterEffect: 'Closed' },
+          { dmxRange: [10, 255], type: 'ColorPreset', comment: 'Red + Green' },
+        ],
+      },
+      'Laser Strobe': {
+        capabilities: [
+          { dmxRange: [0, 6], type: 'ShutterStrobe', shutterEffect: 'Closed' },
+          { dmxRange: [7, 254], type: 'ShutterStrobe', shutterEffect: 'Strobe' },
+        ],
+      },
+      'Rotating Derby': {
+        capabilities: [
+          { dmxRange: [0, 9], type: 'Rotation', speed: 'stop' },
+          { dmxRange: [10, 127], type: 'Rotation', speedStart: 'fast CW', speedEnd: 'slow CW' },
+        ],
+      },
+      'Rotating Laser': {
+        capabilities: [
+          { dmxRange: [0, 9], type: 'Rotation', speed: 'stop' },
+          { dmxRange: [10, 127], type: 'Rotation', speedStart: 'fast CW', speedEnd: 'slow CW' },
+        ],
+      },
+    },
+    modes: [{
+      name: '9-channel Version 1',
+      shortName: '9ch-V1',
+      channels: [
+        'Programs', 'Derby Colors', 'Derby Speed', 'LED Strobe', 'LED Programs',
+        'Laser', 'Laser Strobe', 'Rotating Derby', 'Rotating Laser',
+      ],
+    }],
+  };
+
+  const parsed = fixLib.parseOflFixture(dominatorOfl);
+  const prof = parsed.modes[0].profile;
+  assert.deepEqual(
+    prof.channels.map(c => c.role),
+    ['fixed', 'color_wheel', 'fx_speed', 'strobe', 'fx_program', 'laser_mode', 'strobe', 'fx_rotation', 'fx_rotation']
+  );
+  assert.ok(prof.channels[0].value >= 220 && prof.channels[0].value <= 255, `CH1 must be in DMX mode 220..255, got ${prof.channels[0].value}`);
+});
+
 await test('parseQxfFixture parses QLC+ .qxf XML (multi-mode, 16-bit fine, RGBW)', () => {
   const sampleQxf = `<?xml version="1.0" encoding="UTF-8"?>
 <FixtureDefinition xmlns="http://www.qlcplus.org/FixtureDefinition">
@@ -444,6 +520,60 @@ await test('LED Strobe forces pure white on LEDs while protecting Halogen Blinde
   assert.deepEqual(Array.from(u.slice(25, 28)), [0, 0, 255], 'KLS Spot 2 (inner L) must be cB (Blue)');
   assert.deepEqual(Array.from(u.slice(28, 31)), [0, 0, 255], 'KLS Spot 3 (inner R) must be cB (Blue)');
   assert.deepEqual(Array.from(u.slice(31, 34)), [255, 0, 0], 'KLS Spot 4 (outer R) must be cA (Red)');
+});
+
+await test('DmxUniverseEngine drives Showtec Dominator 9ch across Standby, Show, Strobe, Blackout & Locate', () => {
+  const engine = new hwBridges.DmxUniverseEngine();
+  const profiles = loadBuiltinProfiles();
+  assert.ok(profiles.showtec_dominator_9ch, 'Built-in showtec_dominator_9ch profile must exist');
+
+  const rig = [{
+    id: 'dom1', profileId: 'showtec_dominator_9ch', dmxEnabled: true, addr: 120,
+    group: 'head', dimLimit: 100,
+  }];
+
+  // 1. Standby -> all 9 channels 0
+  let u = engine.compute({ standby: true, master: 1, L: 0.8, states: [{ id: 'dom1', inten: 1, col: [1, 0, 0] }] }, rig, profiles);
+  assert.deepEqual(Array.from(u.slice(119, 128)), [0, 0, 0, 0, 0, 0, 0, 0, 0], 'Standby must zero all Dominator channels');
+
+  // 2. Active show (Red, high energy) -> CH1=240 (DMX mode), CH2=12 (Red), CH3>0, CH4=0, CH5=0, CH6>=160, CH7=0, CH8/9 rotating
+  const showFrame = {
+    standby: false, master: 1, black: 0, strobeVal: 0, blinder: 0, dropT: 99, L: 0.8, beatNo: 2, look: 1, song: 0,
+    cA: [1, 0, 0], cB: [0, 0, 1],
+    states: [{ id: 'dom1', inten: 0.9, col: [1, 0, 0] }],
+  };
+  u = engine.compute(showFrame, rig, profiles);
+  const ch = Array.from(u.slice(119, 128));
+  assert.equal(ch[0], 240, 'CH1 must enable DMX mode (220-255)');
+  assert.equal(ch[1], 12, 'CH2 Derby must select Red (10-14)');
+  assert.ok(ch[2] > 50, `CH3 Derby speed must be active, got ${ch[2]}`);
+  assert.equal(ch[3], 0, 'CH4 LED Strobe off during normal show');
+  assert.equal(ch[4], 0, 'CH5 White LED Programs off during normal show');
+  assert.ok(ch[5] >= 160 && ch[5] <= 255, `CH6 Laser must be active, got ${ch[5]}`);
+  assert.equal(ch[6], 0, 'CH7 Laser Strobe off during normal show');
+  assert.ok(ch[7] >= 10 && ch[7] <= 127, `CH8 Rotating Derby must rotate CW, got ${ch[7]}`);
+  assert.ok(ch[8] >= 10 && ch[8] <= 127, `CH9 Rotating Laser must rotate CW, got ${ch[8]}`);
+
+  // 3. Strobe -> CH4 & CH7 in 7..254 (never 255=sound), CH5 active (15)
+  u = engine.compute({ ...showFrame, strobeVal: 1.0 }, rig, profiles);
+  const stCh = Array.from(u.slice(119, 128));
+  assert.ok(stCh[3] >= 7 && stCh[3] <= 254, `CH4 LED Strobe must be 7..254, got ${stCh[3]}`);
+  assert.ok(stCh[4] >= 10, `CH5 LED Programs must turn on during strobe, got ${stCh[4]}`);
+  assert.ok(stCh[6] >= 7 && stCh[6] <= 254, `CH7 Laser Strobe must be 7..254, got ${stCh[6]}`);
+
+  // 4. Blackout -> all effect channels 2..9 must turn OFF (0)
+  u = engine.compute({ ...showFrame, black: 1 }, rig, profiles);
+  assert.deepEqual(Array.from(u.slice(120, 128)), [0, 0, 0, 0, 0, 0, 0, 0], 'Blackout must silence all Dominator effects & motors');
+
+  // 5. Locate -> CH1=240, CH2=32 (White), CH6=200 (Laser), CH8/9 rotating
+  engine.locateFixture('dom1', 2000);
+  u = engine.compute({ ...showFrame, black: 1, master: 0, states: [{ id: 'dom1', inten: 0, col: [0, 0, 0] }] }, rig, profiles);
+  const locCh = Array.from(u.slice(119, 128));
+  assert.equal(locCh[0], 240, 'Locate CH1 DMX mode');
+  assert.equal(locCh[1], 32, 'Locate CH2 Derby White');
+  assert.equal(locCh[5], 200, 'Locate CH6 Laser active');
+  assert.equal(locCh[7], 64, 'Locate CH8 Derby rotating');
+  assert.equal(locCh[8], 64, 'Locate CH9 Laser rotating');
 });
 
 await test('DmxUniverseEngine setTestPose drives Pan/Tilt directly to Min/Mid/Max limits', () => {

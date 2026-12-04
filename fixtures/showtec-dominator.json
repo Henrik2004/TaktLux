@@ -1,0 +1,20 @@
+[
+  {
+    "id": "showtec_dominator_9ch",
+    "manufacturer": "Showtec",
+    "name": "Dominator 3-in-1 Derby / Strobe / Laser (9ch)",
+    "category": "head",
+    "visualType": 3,
+    "channels": [
+      { "role": "fixed", "value": 240 },
+      { "role": "color_wheel" },
+      { "role": "fx_speed" },
+      { "role": "strobe" },
+      { "role": "fx_program" },
+      { "role": "laser_mode" },
+      { "role": "strobe" },
+      { "role": "fx_rotation" },
+      { "role": "fx_rotation" }
+    ]
+  }
+]

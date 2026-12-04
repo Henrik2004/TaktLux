@@ -31,6 +31,9 @@ export const CHANNEL_ROLES = [
   { id: 'seg_w',         label: 'Segment Weiß (Ring / Bar)' },
   { id: 'laser_mode',    label: 'Laser Mode / Enable' },
   { id: 'laser_pattern', label: 'Laser Pattern' },
+  { id: 'fx_speed',      label: 'Effekt-Speed (Derby / Macro)' },
+  { id: 'fx_rotation',   label: 'Effekt-Rotation (CW / CCW)' },
+  { id: 'fx_program',    label: 'Effekt-Programm / Strobe-Macro' },
   { id: 'fog',           label: 'Nebel / Haze / CO2' },
   { id: 'fixed',         label: 'Fixwert (0–255)' },
 ];
@@ -185,12 +188,26 @@ function mapOflCapability(cap, chName = '') {
   if (type === 'Intensity') return { role: 'dimmer' };
   if (type === 'PanTiltSpeed') return { role: 'speed' };
   if (type === 'Zoom') return { role: 'zoom' };
-  if (type === 'ShutterStrobe') return { role: 'strobe' };
-  if (type === 'ColorPreset' || type === 'WheelShake') return { role: 'color_wheel' };
+  if (type === 'ShutterStrobe') {
+    const eff = String(cap?.shutterEffect || '').toLowerCase();
+    // Do not misclassify Program/Color/Laser channels whose 0..9 blackout slot is ShutterStrobe(Closed)
+    if (eff !== 'closed' && eff !== 'open') return { role: 'strobe' };
+    if (lowName.includes('strobe') || lowName.includes('shutter')) return { role: 'strobe' };
+  }
+  if (type === 'ColorPreset' || type === 'WheelShake') {
+    if (lowName.includes('laser')) return { role: 'laser_mode' };
+    return { role: 'color_wheel' };
+  }
   if (type === 'WheelSlot' || type === 'WheelRotation') {
     return lowName.includes('color') || lowName.includes('colour') ? { role: 'color_wheel' } : { role: 'gobo' };
   }
   if (type === 'Fog' || type === 'FogOutput') return { role: 'fog' };
+  if (type === 'EffectSpeed' || type === 'EffectDuration') return { role: 'fx_speed' };
+  if (type === 'Rotation') return { role: 'fx_rotation' };
+  if (type === 'Effect') {
+    if (lowName.includes('laser')) return { role: 'laser_mode' };
+    return { role: 'fx_program' };
+  }
 
   if (type === 'ColorIntensity') {
     const c = String(cap.color || '').toLowerCase();
@@ -210,6 +227,9 @@ function mapOflCapability(cap, chName = '') {
   if (lowName.includes('dimmer') || lowName.includes('intensity')) return { role: 'dimmer' };
   if (lowName.includes('zoom')) return { role: 'zoom' };
   if (lowName.includes('strobe') || lowName.includes('shutter')) return { role: 'strobe' };
+  if (lowName.includes('rotat')) return { role: 'fx_rotation' };
+  if (lowName.includes('speed')) return { role: 'fx_speed' };
+  if (lowName.includes('laser')) return { role: 'laser_mode' };
   if (lowName === 'red' || lowName.startsWith('red ')) return { role: 'r' };
   if (lowName === 'green' || lowName.startsWith('green ')) return { role: 'g' };
   if (lowName === 'blue' || lowName.startsWith('blue ')) return { role: 'b' };
@@ -230,10 +250,30 @@ function classifyOflChannel(chDef, chName) {
     return mapped;
   }
   if (Array.isArray(chDef.capabilities) && chDef.capabilities.length) {
-    // Prefer active capabilities over NoFunction/Maintenance
-    const primary = chDef.capabilities.find(c =>
-      c.type && c.type !== 'NoFunction' && c.type !== 'Maintenance'
-    ) || chDef.capabilities[0];
+    // Detect Master Mode / Program channels that require a dedicated "DMX mode" value range
+    // (e.g. Showtec Dominator CH1: 0-9 Closed, 10-219 Auto/Sound, 220-255 DMX mode)
+    const dmxModeCap = chDef.capabilities.find(c => {
+      const text = `${c?.comment || ''} ${c?.effectName || ''} ${c?.effectPreset || ''}`.toLowerCase();
+      return /\bdmx\b|\bmanual\s*mode\b/.test(text) && !/\bauto\b|\bsound\b/.test(text);
+    });
+    if (dmxModeCap && Array.isArray(dmxModeCap.dmxRange) && dmxModeCap.dmxRange.length === 2) {
+      const mid = Math.round((Number(dmxModeCap.dmxRange[0]) + Number(dmxModeCap.dmxRange[1])) / 2);
+      return { role: 'fixed', value: Math.max(0, Math.min(255, mid)) };
+    }
+
+    // Prefer truly active capabilities over NoFunction / Maintenance / ShutterStrobe(Closed|Open)
+    const isPassiveCap = (c) => {
+      if (!c || !c.type) return true;
+      if (c.type === 'NoFunction' || c.type === 'Maintenance') return true;
+      if (c.type === 'ShutterStrobe') {
+        const eff = String(c.shutterEffect || '').toLowerCase();
+        if (eff === 'closed' || eff === 'open') return true;
+      }
+      return false;
+    };
+    const primary = chDef.capabilities.find(c => !isPassiveCap(c))
+      || chDef.capabilities.find(c => c.type && c.type !== 'NoFunction' && c.type !== 'Maintenance')
+      || chDef.capabilities[0];
     const mapped = mapOflCapability(primary, chName);
     if (mapped.role === 'fixed') {
       const def = Number.isFinite(chDef.defaultValue) ? Number(chDef.defaultValue) : 0;
