@@ -247,16 +247,35 @@ async function openLanAccessDialog() {
   lanDialog.showModal();
 }
 
-function openFixtureBuilder(tab = 'custom', preloadProfile = null) {
+function setBuilderTab(tab = 'custom') {
+  const mode = tab === 'ofl' ? 'ofl' : tab === 'import' ? 'import' : 'custom';
+  bldTabCustom.classList.toggle('btn-active', mode === 'custom');
+  bldTabOflOnline.classList.toggle('btn-active', mode === 'ofl');
+  bldTabImport.classList.toggle('btn-active', mode === 'import');
+  bldPaneCustom.hidden = mode !== 'custom';
+  bldPaneOflOnline.hidden = mode !== 'ofl';
+  bldPaneImport.hidden = mode !== 'import';
+  const parsedBox = document.getElementById('oflParsedBox');
+  if (parsedBox) {
+    parsedBox.hidden = mode === 'custom' || !parsedImportData;
+  }
+  if (mode === 'ofl') {
+    ensureOflOnlineLoaded();
+    requestAnimationFrame(() => document.getElementById('oflOnlineSearch')?.focus());
+  }
+}
+
+function openFixtureBuilder(tab = 'custom', preloadProfile = null, initialOflQuery = null) {
   populateBuilderSources();
   if (preloadProfile) {
     loadProfileIntoBuilder(preloadProfile);
   }
-  const showImport = tab === 'import';
-  bldTabCustom.classList.toggle('btn-active', !showImport);
-  bldTabImport.classList.toggle('btn-active', showImport);
-  bldPaneCustom.hidden = showImport;
-  bldPaneImport.hidden = !showImport;
+  if (typeof initialOflQuery === 'string') {
+    const inp = document.getElementById('oflOnlineSearch');
+    if (inp) inp.value = initialOflQuery;
+    oflOnlineLoaded = false;
+  }
+  setBuilderTab(tab);
   renderBuilderChannels();
   renderCustomProfilesList();
   builderDialog.showModal();
@@ -265,7 +284,7 @@ function openFixtureBuilder(tab = 'custom', preloadProfile = null) {
 document.getElementById('openLanBtn').addEventListener('click', openLanAccessDialog);
 document.getElementById('openGuideBtn').addEventListener('click', () => guideDialog.showModal());
 document.getElementById('openBuilderBtn').addEventListener('click', () => openFixtureBuilder('custom'));
-document.getElementById('openImportBtn').addEventListener('click', () => openFixtureBuilder('import'));
+document.getElementById('openImportBtn').addEventListener('click', () => openFixtureBuilder('ofl'));
 
 document.getElementById('lanCopyPrimaryBtn').addEventListener('click', async () => {
   const url = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
@@ -1461,6 +1480,15 @@ function renderFixtureExplorer() {
     empty.style.padding = '10px 4px';
     empty.textContent = t('ed.explorer_empty');
     listEl.appendChild(empty);
+    if (q) {
+      const onlineBtn = document.createElement('button');
+      onlineBtn.type = 'button';
+      onlineBtn.className = 'btn-sm btn-primary';
+      onlineBtn.style.margin = '4px';
+      onlineBtn.textContent = t('bld.ofl_search_online_btn');
+      onlineBtn.addEventListener('click', () => openFixtureBuilder('ofl', null, explorerQuery.trim()));
+      listEl.appendChild(onlineBtn);
+    }
     return;
   }
 
@@ -2101,23 +2129,15 @@ let builderChannels = [
 let parsedImportData = null;
 
 const bldTabCustom = document.getElementById('bldTabCustom');
+const bldTabOflOnline = document.getElementById('bldTabOflOnline');
 const bldTabImport = document.getElementById('bldTabImport');
 const bldPaneCustom = document.getElementById('bldPaneCustom');
+const bldPaneOflOnline = document.getElementById('bldPaneOflOnline');
 const bldPaneImport = document.getElementById('bldPaneImport');
 
-bldTabCustom.addEventListener('click', () => {
-  bldTabCustom.classList.add('btn-active');
-  bldTabImport.classList.remove('btn-active');
-  bldPaneCustom.hidden = false;
-  bldPaneImport.hidden = true;
-});
-
-bldTabImport.addEventListener('click', () => {
-  bldTabImport.classList.add('btn-active');
-  bldTabCustom.classList.remove('btn-active');
-  bldPaneImport.hidden = false;
-  bldPaneCustom.hidden = true;
-});
+bldTabCustom.addEventListener('click', () => setBuilderTab('custom'));
+bldTabOflOnline.addEventListener('click', () => setBuilderTab('ofl'));
+bldTabImport.addEventListener('click', () => setBuilderTab('import'));
 
 function populateBuilderSources() {
   const sel = document.getElementById('bldLoadSource');
@@ -2355,24 +2375,152 @@ document.getElementById('bldExportJsonBtn').addEventListener('click', () => {
   showToast(`${prof.id}.json heruntergeladen (bereit für fixtures/ PR)`);
 });
 
-// OFL (.json) & QLC+ (.qxf) File Importer
+// ---------------------------------------------------------------------------
+// Open Fixture Library Online Search & Local File Importer (.json / .qxf)
+// ---------------------------------------------------------------------------
+let oflOnlineLoaded = false;
+let oflOnlineSearchTimer = null;
+let oflOnlineAbort = null;
+let oflSelectedKey = null;
+
+function showParsedImport(parsed) {
+  parsedImportData = parsed;
+  document.getElementById('oflFixtureTitle').textContent = `${parsed.manufacturer} — ${parsed.name}`;
+  const modeSel = document.getElementById('oflModeSelect');
+  modeSel.innerHTML = '';
+  parsed.modes.forEach((m, i) => {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = `${m.name} (${m.channelCount}ch)`;
+    modeSel.appendChild(opt);
+  });
+  renderOflModePreview(0);
+  document.getElementById('oflParsedBox').hidden = false;
+}
+
+function populateOflManufacturers(list = []) {
+  const sel = document.getElementById('oflOnlineMfr');
+  if (!sel || sel.options.length > 1) return;
+  const current = sel.value;
+  for (const m of list) {
+    const opt = document.createElement('option');
+    opt.value = m.key;
+    opt.textContent = `${m.name} (${m.count})`;
+    sel.appendChild(opt);
+  }
+  sel.value = current;
+}
+
+async function runOflOnlineSearch(forceRefresh = false) {
+  const q = (document.getElementById('oflOnlineSearch')?.value || '').trim();
+  const mfr = document.getElementById('oflOnlineMfr')?.value || '';
+  const statusEl = document.getElementById('oflOnlineStatus');
+  const listEl = document.getElementById('oflOnlineResults');
+  if (!statusEl || !listEl) return;
+
+  if (oflOnlineAbort) oflOnlineAbort.abort();
+  oflOnlineAbort = new AbortController();
+  statusEl.textContent = forceRefresh
+    ? 'Aktualisiere Katalog von Open Fixture Library (GitHub)...'
+    : 'Suche in Open Fixture Library...';
+
+  try {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (mfr) params.set('mfr', mfr);
+    if (forceRefresh) params.set('refresh', '1');
+    const res = await fetch(`/api/ofl/search?${params.toString()}`, { signal: oflOnlineAbort.signal });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    oflOnlineLoaded = true;
+    populateOflManufacturers(data.manufacturers || []);
+
+    const staleNote = data.stale ? ' (Offline-Cache)' : '';
+    statusEl.textContent = q || mfr
+      ? `${data.totalMatches} Treffer von ${data.totalFixtures} OFL-Geräten${staleNote}${data.totalMatches > data.results.length ? ` (erste ${data.results.length} angezeigt)` : ''}`
+      : `${data.totalFixtures} Geräte in Open Fixture Library bereit${staleNote} — tippe zum Filtern`;
+
+    listEl.innerHTML = '';
+    if (!data.results.length) {
+      const empty = document.createElement('div');
+      empty.className = 'muted-copy';
+      empty.style.padding = '8px';
+      empty.textContent = 'Keine passenden OFL-Geräte gefunden.';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of data.results) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ofl-result-btn' + (item.key === oflSelectedKey ? ' active' : '');
+      btn.setAttribute('role', 'listitem');
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = item.name;
+      const mfrSpan = document.createElement('span');
+      mfrSpan.className = 'ofl-result-mfr';
+      mfrSpan.textContent = item.manufacturerName;
+      btn.append(nameSpan, mfrSpan);
+      btn.addEventListener('click', () => loadOflOnlineFixture(item.key, btn));
+      listEl.appendChild(btn);
+    }
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    statusEl.textContent = `Fehler: ${err.message}`;
+  }
+}
+
+function ensureOflOnlineLoaded() {
+  if (!oflOnlineLoaded) {
+    runOflOnlineSearch(false);
+  }
+}
+
+async function loadOflOnlineFixture(key, btnEl = null) {
+  const statusEl = document.getElementById('oflOnlineStatus');
+  oflSelectedKey = key;
+  document.querySelectorAll('#oflOnlineResults .ofl-result-btn').forEach(b => b.classList.toggle('active', b === btnEl));
+  if (statusEl) statusEl.textContent = `Lade DMX-Modi für ${key}...`;
+  try {
+    const res = await fetch(`/api/ofl/fixture?key=${encodeURIComponent(key)}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    const parsed = parseOflFixture(data.ofl);
+    showParsedImport(parsed);
+    if (statusEl) statusEl.textContent = `Geladen: ${parsed.manufacturer} — ${parsed.name} (${parsed.modes.length} Modus/Modi)`;
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Fehler beim Laden: ${err.message}`;
+    showToast(`OFL-Ladefehler: ${err.message}`);
+  }
+}
+
+document.getElementById('oflOnlineSearch').addEventListener('input', () => {
+  clearTimeout(oflOnlineSearchTimer);
+  oflOnlineSearchTimer = setTimeout(() => runOflOnlineSearch(false), 180);
+});
+
+document.getElementById('oflOnlineMfr').addEventListener('change', () => {
+  runOflOnlineSearch(false);
+});
+
+document.getElementById('oflOnlineRefreshBtn').addEventListener('click', () => {
+  runOflOnlineSearch(true);
+});
+
+// OFL (.json) & QLC+ (.qxf) Local File Importer
 document.getElementById('oflFileInput').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
   try {
     const text = await file.text();
-    if (file.name.toLowerCase().endsWith('.qxf') || text.trim().startsWith('<')) {
-      parsedImportData = parseQxfFixture(text);
-    } else {
-      parsedImportData = parseOflFixture(JSON.parse(text));
-    }
-    document.getElementById('oflFixtureTitle').textContent = `${parsedImportData.manufacturer} — ${parsedImportData.name}`;
-    const modeSel = document.getElementById('oflModeSelect');
-    modeSel.innerHTML = parsedImportData.modes
-      .map((m, i) => `<option value="${i}">${m.name} (${m.channelCount}ch)</option>`)
-      .join('');
-    renderOflModePreview(0);
-    document.getElementById('oflParsedBox').hidden = false;
+    const parsed = (file.name.toLowerCase().endsWith('.qxf') || text.trim().startsWith('<'))
+      ? parseQxfFixture(text)
+      : parseOflFixture(JSON.parse(text));
+    showParsedImport(parsed);
   } catch (err) {
     showToast(`Import-Fehler: ${err.message}`);
     document.getElementById('oflParsedBox').hidden = true;
@@ -2402,7 +2550,7 @@ document.getElementById('oflEditInBuilderBtn').addEventListener('click', () => {
   const mode = parsedImportData?.modes?.[idx];
   if (!mode) return;
   loadProfileIntoBuilder(mode.profile);
-  bldTabCustom.click();
+  setBuilderTab('custom');
   showToast(`Importierten Modus im Kanal-Editor geöffnet: ${mode.name}`);
 });
 
@@ -2412,7 +2560,20 @@ document.getElementById('oflConfirmImportBtn').addEventListener('click', async (
   if (!mode) return;
   try {
     const prof = await saveProfileToServer(mode.profile);
-    showToast(`Importiert: ${prof.name}`);
+    showToast(`Profil gespeichert: ${prof.name}`);
+  } catch (err) {
+    showToast(`Fehler: ${err.message}`);
+  }
+});
+
+document.getElementById('oflImportAndAddBtn').addEventListener('click', async () => {
+  const idx = Number(document.getElementById('oflModeSelect').value) || 0;
+  const mode = parsedImportData?.modes?.[idx];
+  if (!mode) return;
+  try {
+    const prof = await saveProfileToServer(mode.profile);
+    addFixtureFromProfile(prof.id);
+    builderDialog.close();
   } catch (err) {
     showToast(`Fehler: ${err.message}`);
   }

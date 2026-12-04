@@ -219,7 +219,7 @@
 
           <div class="explorer-footer">
             <button type="button" class="btn-primary" id="openBuilderBtn" data-i18n="ed.new_fixture_btn">+ Eigenes Fixture</button>
-            <button type="button" id="openImportBtn" data-i18n="ed.import_ofl_btn">OFL / QLC+ Import</button>
+            <button type="button" id="openImportBtn" data-i18n="ed.import_ofl_btn">OFL-Suche / Import</button>
           </div>
         </div>
       </div>
@@ -828,7 +828,8 @@
 
       <div class="row-inline">
         <button type="button" class="btn-sm btn-active" id="bldTabCustom" data-i18n="bld.tab_custom">Eigener Kanal-Editor</button>
-        <button type="button" class="btn-sm" id="bldTabImport" data-i18n="bld.tab_import">Import: OFL (.json) / QLC+ (.qxf)</button>
+        <button type="button" class="btn-sm" id="bldTabOflOnline" data-i18n="bld.tab_ofl_online">OFL Online-Suche</button>
+        <button type="button" class="btn-sm" id="bldTabImport" data-i18n="bld.tab_import">Datei-Import (.json / .qxf)</button>
       </div>
 
       <!-- Pane A: Custom Channel Builder -->
@@ -869,22 +870,41 @@
         </div>
       </div>
 
-      <!-- Pane B: OFL JSON / QLC+ QXF Importer -->
+      <!-- Pane B: Open Fixture Library Online Search -->
+      <div id="bldPaneOflOnline" hidden style="display:flex;flex-direction:column;gap:10px">
+        <div class="hint-box" data-i18n="bld.ofl_online_hint">
+          Durchsuche alle Geräte aus der Open Fixture Library (GitHub) direkt nach Hersteller oder Modellname. Der Katalog wird lokal zwischengespeichert.
+        </div>
+        <div class="row-inline">
+          <input type="search" id="oflOnlineSearch" style="flex:1" data-i18n-placeholder="bld.ofl_search_ph" placeholder="Gerät oder Hersteller suchen (z. B. Showtec Dominator, Eurolite, Cameo)..." aria-label="Open Fixture Library durchsuchen">
+          <select id="oflOnlineMfr" style="max-width:190px" aria-label="Hersteller filtern">
+            <option value="" data-i18n="bld.ofl_all_mfrs">Alle Hersteller</option>
+          </select>
+          <button type="button" class="btn-sm" id="oflOnlineRefreshBtn" data-i18n-title="bld.ofl_refresh" title="OFL-Katalog neu laden" aria-label="OFL-Katalog neu laden">↻</button>
+        </div>
+        <div id="oflOnlineStatus" class="ofl-online-status" role="status" aria-live="polite"></div>
+        <div id="oflOnlineResults" class="ofl-online-results" role="list"></div>
+      </div>
+
+      <!-- Pane C: OFL JSON / QLC+ QXF Local File Importer -->
       <div id="bldPaneImport" hidden style="display:flex;flex-direction:column;gap:12px">
         <div class="hint-box">
           Lade eine beliebige Datei aus der <strong>Open Fixture Library (<code>.json</code>)</strong> oder aus <strong>QLC+ (<code>.qxf</code>)</strong> — TaktLux erkennt automatisch Pan, Tilt, 16-bit Fine, Dimmer, RGBW, Amber, UV, Strobe, Color Wheel &amp; Gobos.
         </div>
         <input type="file" id="oflFileInput" accept=".json,.qxf,application/json,application/xml,text/xml" aria-label="OFL JSON oder QLC+ QXF Datei wählen">
-        <div id="oflParsedBox" hidden style="display:flex;flex-direction:column;gap:10px">
-          <div class="row-inline">
-            <strong id="oflFixtureTitle" style="flex:1"></strong>
-            <select id="oflModeSelect" aria-label="DMX Modus wählen"></select>
-          </div>
-          <div class="builder-preview-list" id="oflChannelPreview"></div>
-          <div class="row-inline" style="justify-content:flex-end">
-            <button type="button" class="btn-sm" id="oflEditInBuilderBtn" data-i18n="bld.edit_in_builder">Im Kanal-Editor anpassen</button>
-            <button type="button" class="btn-primary" id="oflConfirmImportBtn" data-i18n="bld.import_btn">Modus direkt importieren</button>
-          </div>
+      </div>
+
+      <!-- Shared Parsed Mode Preview (used by both Online Search & File Import) -->
+      <div id="oflParsedBox" hidden style="display:flex;flex-direction:column;gap:10px">
+        <div class="row-inline">
+          <strong id="oflFixtureTitle" style="flex:1"></strong>
+          <select id="oflModeSelect" aria-label="DMX Modus wählen"></select>
+        </div>
+        <div class="builder-preview-list" id="oflChannelPreview"></div>
+        <div class="row-inline" style="justify-content:flex-end;flex-wrap:wrap">
+          <button type="button" class="btn-sm" id="oflEditInBuilderBtn" data-i18n="bld.edit_in_builder">Im Kanal-Editor anpassen</button>
+          <button type="button" class="btn-sm" id="oflConfirmImportBtn" data-i18n="bld.import_btn">Nur Profil speichern</button>
+          <button type="button" class="btn-primary" id="oflImportAndAddBtn" data-i18n="bld.import_and_add">Importieren &amp; auf Bühne</button>
         </div>
       </div>
 

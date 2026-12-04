@@ -26,6 +26,10 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = process.env.TAKTLUX_DATA_DIR ? path.resolve(process.env.TAKTLUX_DATA_DIR) : path.join(__dirname, 'data');
 const FIXTURES_DIR = path.join(__dirname, 'fixtures');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const OFL_CACHE_FILE = path.join(DATA_DIR, 'ofl-index-cache.json');
+const OFL_RAW_BASE = 'https://raw.githubusercontent.com/OpenLightingProject/open-fixture-library/master';
+const OFL_TREE_API = 'https://api.github.com/repos/OpenLightingProject/open-fixture-library/git/trees/master?recursive=1';
+const OFL_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 if (!fs.existsSync(DATA_DIR)) {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
@@ -920,6 +924,222 @@ function readBody(req, maxBytes = 8 * 1024 * 1024) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Open Fixture Library (GitHub) Live Search & Direct Import Proxy + Disk Cache
+// ---------------------------------------------------------------------------
+let oflIndexCache = null; // { cachedAt, manufacturersMap, manufacturers, fixtures }
+let oflIndexPromise = null;
+const oflFixtureJsonCache = new Map(); // key -> enriched OFL JSON
+
+function formatOflSlug(slug) {
+  return String(slug || '')
+    .split('-')
+    .filter(Boolean)
+    .map(w => (/^\d/.test(w) || w.length <= 2) ? w.toUpperCase() : (w[0].toUpperCase() + w.slice(1)))
+    .join(' ');
+}
+
+function loadOflDiskCache() {
+  try {
+    if (!fs.existsSync(OFL_CACHE_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(OFL_CACHE_FILE, 'utf8'));
+    if (raw && Array.isArray(raw.fixtures) && Array.isArray(raw.manufacturers) && raw.manufacturersMap) {
+      return raw;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function saveOflDiskCache(data) {
+  try {
+    fs.writeFileSync(OFL_CACHE_FILE, JSON.stringify(data));
+  } catch (err) {
+    console.warn('[ofl] failed to persist cache:', err.message);
+  }
+}
+
+async function fetchOflJson(url) {
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': 'TaktLux-DMX-Controller',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} (${res.statusText || 'Fetch error'})`);
+  }
+  return res.json();
+}
+
+async function getOflIndex(forceRefresh = false) {
+  if (!oflIndexCache) {
+    oflIndexCache = loadOflDiskCache();
+  }
+  const isFresh = oflIndexCache && (Date.now() - (oflIndexCache.cachedAt || 0) < OFL_CACHE_TTL_MS);
+  if (!forceRefresh && isFresh) {
+    return { ...oflIndexCache, stale: false };
+  }
+  if (oflIndexPromise) return oflIndexPromise;
+
+  oflIndexPromise = (async () => {
+    try {
+      const [mfrsRaw, treeRaw] = await Promise.all([
+        fetchOflJson(`${OFL_RAW_BASE}/fixtures/manufacturers.json`),
+        fetchOflJson(OFL_TREE_API),
+      ]);
+
+      const manufacturersMap = {};
+      for (const [k, v] of Object.entries(mfrsRaw || {})) {
+        if (k.startsWith('$') || !v || typeof v !== 'object') continue;
+        manufacturersMap[k] = String(v.name || formatOflSlug(k));
+      }
+
+      const fixtures = [];
+      const counts = new Map();
+      const tree = Array.isArray(treeRaw?.tree) ? treeRaw.tree : [];
+      for (const item of tree) {
+        if (!item || item.type !== 'blob' || typeof item.path !== 'string') continue;
+        const m = item.path.match(/^fixtures\/([a-z0-9-]+)\/([a-z0-9-]+)\.json$/i);
+        if (!m) continue;
+        const mfrKey = m[1];
+        const fixKey = m[2];
+        const mfrName = manufacturersMap[mfrKey] || formatOflSlug(mfrKey);
+        const name = formatOflSlug(fixKey);
+        fixtures.push({
+          key: `${mfrKey}/${fixKey}`,
+          manufacturerKey: mfrKey,
+          manufacturerName: mfrName,
+          fixtureKey: fixKey,
+          name,
+          searchHay: `${mfrName} ${mfrKey} ${name} ${fixKey}`.toLowerCase(),
+        });
+        counts.set(mfrKey, (counts.get(mfrKey) || 0) + 1);
+      }
+
+      fixtures.sort((a, b) =>
+        a.manufacturerName.localeCompare(b.manufacturerName) || a.name.localeCompare(b.name)
+      );
+
+      const manufacturers = Array.from(counts.entries())
+        .map(([key, count]) => ({
+          key,
+          name: manufacturersMap[key] || formatOflSlug(key),
+          count,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      oflIndexCache = {
+        cachedAt: Date.now(),
+        manufacturersMap,
+        manufacturers,
+        fixtures,
+      };
+      saveOflDiskCache(oflIndexCache);
+      return { ...oflIndexCache, stale: false };
+    } catch (err) {
+      if (oflIndexCache) {
+        console.warn('[ofl] refresh failed, serving cached catalog:', err.message);
+        return { ...oflIndexCache, stale: true, warning: err.message };
+      }
+      throw err;
+    } finally {
+      oflIndexPromise = null;
+    }
+  })();
+
+  return oflIndexPromise;
+}
+
+function searchOflIndex(index, query = '', mfr = '', limit = 60) {
+  const q = String(query || '').trim().toLowerCase();
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+  const mfrFilter = String(mfr || '').trim().toLowerCase();
+
+  const matches = [];
+  for (const fx of (index.fixtures || [])) {
+    if (mfrFilter && fx.manufacturerKey !== mfrFilter) continue;
+    if (tokens.length) {
+      let ok = true;
+      for (const tok of tokens) {
+        if (!fx.searchHay.includes(tok)) { ok = false; break; }
+      }
+      if (!ok) continue;
+    }
+    let score = 0;
+    if (q) {
+      const lowName = fx.name.toLowerCase();
+      const lowMfr = fx.manufacturerName.toLowerCase();
+      const lowFull = `${lowMfr} ${lowName}`;
+      if (lowName === q || lowFull === q) score += 100;
+      else if (lowName.startsWith(q) || lowFull.startsWith(q)) score += 50;
+      else if (lowName.includes(q)) score += 25;
+      if (tokens.length && lowMfr.startsWith(tokens[0])) score += 10;
+    }
+    matches.push({ fx, score });
+  }
+
+  if (q) {
+    matches.sort((a, b) =>
+      b.score - a.score
+      || a.fx.manufacturerName.localeCompare(b.fx.manufacturerName)
+      || a.fx.name.localeCompare(b.fx.name)
+    );
+  }
+
+  const totalMatches = matches.length;
+  const results = matches.slice(0, limit).map(({ fx }) => ({
+    key: fx.key,
+    manufacturerKey: fx.manufacturerKey,
+    manufacturerName: fx.manufacturerName,
+    fixtureKey: fx.fixtureKey,
+    name: fx.name,
+  }));
+
+  return { totalMatches, results };
+}
+
+async function fetchOflFixtureByKey(rawKey, depth = 0) {
+  const key = String(rawKey || '').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/.test(key)) {
+    throw new Error('Ungültiger OFL Fixture-Key.');
+  }
+  if (oflFixtureJsonCache.has(key)) {
+    return oflFixtureJsonCache.get(key);
+  }
+  const [mfrKey, fixKey] = key.split('/');
+  const data = await fetchOflJson(`${OFL_RAW_BASE}/fixtures/${mfrKey}/${fixKey}.json`);
+
+  // Follow OFL fixture redirects (e.g. renamed models) up to 2 hops
+  if (data && typeof data.redirectTo === 'string' && depth < 2) {
+    const targetKey = data.redirectTo.includes('/') ? data.redirectTo : `${mfrKey}/${data.redirectTo}`;
+    const redirected = await fetchOflFixtureByKey(targetKey, depth + 1);
+    oflFixtureJsonCache.set(key, redirected);
+    return redirected;
+  }
+
+  let mfrName = oflIndexCache?.manufacturersMap?.[mfrKey];
+  if (!mfrName) {
+    try {
+      const idx = await getOflIndex(false);
+      mfrName = idx.manufacturersMap?.[mfrKey];
+    } catch (_) {}
+  }
+
+  const enriched = {
+    ...data,
+    manufacturer: data?.manufacturer || mfrName || formatOflSlug(mfrKey),
+    oflKey: key,
+  };
+
+  if (oflFixtureJsonCache.size > 200) {
+    const oldest = oflFixtureJsonCache.keys().next().value;
+    oflFixtureJsonCache.delete(oldest);
+  }
+  oflFixtureJsonCache.set(key, enriched);
+  return enriched;
+}
+
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
@@ -1026,6 +1246,46 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (pathname === '/api/ofl/search' && req.method === 'GET') {
+    try {
+      const q = urlObj.searchParams.get('q') || '';
+      const mfr = urlObj.searchParams.get('mfr') || '';
+      const refresh = urlObj.searchParams.get('refresh') === '1';
+      const limit = Math.max(10, Math.min(120, Number(urlObj.searchParams.get('limit')) || 60));
+      const index = await getOflIndex(refresh);
+      const { totalMatches, results } = searchOflIndex(index, q, mfr, limit);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        ok: true,
+        totalFixtures: index.fixtures.length,
+        totalMatches,
+        cachedAt: index.cachedAt,
+        stale: Boolean(index.stale),
+        warning: index.warning || null,
+        manufacturers: index.manufacturers,
+        results,
+      }));
+    } catch (err) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: `Open Fixture Library nicht erreichbar: ${err.message}` }));
+    }
+    return;
+  }
+
+  if (pathname === '/api/ofl/fixture' && req.method === 'GET') {
+    try {
+      const key = urlObj.searchParams.get('key') || '';
+      const ofl = await fetchOflFixtureByKey(key);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, key: ofl.oflKey || key, ofl }));
+    } catch (err) {
+      const status = /Ungültiger OFL/.test(err.message) ? 400 : 502;
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: err.message }));
+    }
     return;
   }
 
