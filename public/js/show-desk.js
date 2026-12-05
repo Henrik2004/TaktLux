@@ -247,6 +247,74 @@ export class ConcertShowDesk {
     }
   }
 
+  exportState() {
+    const fixtures = {};
+    for (const [id, st] of this.fixtureStates.entries()) {
+      fixtures[id] = {
+        ...st,
+        col: Array.isArray(st.col) ? [...st.col] : [1, 1, 1],
+        rawOverrides: { ...(st.rawOverrides || {}) },
+      };
+    }
+    return {
+      dmxLive: Boolean(this.dmxLive),
+      grandMaster: clamp(Number(this.grandMaster ?? 1), 0, 1),
+      blackout: Boolean(this.blackout),
+      freeze: Boolean(this.freeze),
+      holdBlinder: Boolean(this.holdBlinder),
+      holdStrobe: Boolean(this.holdStrobe),
+      beatSync: Boolean(this.beatSync),
+      fadeTime: Number(this.fadeTime ?? 1.5),
+      groupMasters: { ...this.groupMasters },
+      groupMutes: { ...this.groupMutes },
+      groupFlash: { ...this.groupFlash },
+      activeSceneId: this.activeSceneId || null,
+      fixtures,
+    };
+  }
+
+  importState(snap) {
+    if (!snap || typeof snap !== 'object') return;
+    this.fade = null;
+    if (typeof snap.dmxLive === 'boolean') this.dmxLive = snap.dmxLive;
+    if (Number.isFinite(snap.grandMaster)) this.grandMaster = clamp(snap.grandMaster, 0, 1);
+    if (typeof snap.blackout === 'boolean') this.blackout = snap.blackout;
+    if (typeof snap.freeze === 'boolean') this.freeze = snap.freeze;
+    if (typeof snap.holdBlinder === 'boolean') this.holdBlinder = snap.holdBlinder;
+    if (typeof snap.holdStrobe === 'boolean') this.holdStrobe = snap.holdStrobe;
+    if (typeof snap.beatSync === 'boolean') this.beatSync = snap.beatSync;
+    if (Number.isFinite(snap.fadeTime)) this.fadeTime = Math.max(0, snap.fadeTime);
+    if (snap.groupMasters && typeof snap.groupMasters === 'object') {
+      for (const g of ['A', 'B', 'C', 'D']) {
+        if (Number.isFinite(snap.groupMasters[g])) this.groupMasters[g] = clamp(snap.groupMasters[g], 0, 1);
+      }
+    }
+    if (snap.groupMutes && typeof snap.groupMutes === 'object') {
+      for (const g of ['A', 'B', 'C', 'D']) {
+        if (typeof snap.groupMutes[g] === 'boolean') this.groupMutes[g] = snap.groupMutes[g];
+      }
+    }
+    if (snap.groupFlash && typeof snap.groupFlash === 'object') {
+      for (const g of ['A', 'B', 'C', 'D']) {
+        if (typeof snap.groupFlash[g] === 'boolean') this.groupFlash[g] = snap.groupFlash[g];
+      }
+    }
+    if (snap.activeSceneId !== undefined) this.activeSceneId = snap.activeSceneId || null;
+    if (snap.fixtures && typeof snap.fixtures === 'object') {
+      for (const [id, sfx] of Object.entries(snap.fixtures)) {
+        if (!sfx || typeof sfx !== 'object') continue;
+        const base = this.fixtureStates.get(id) || defaultFixtureDeskState();
+        const merged = {
+          ...base,
+          ...sfx,
+          col: Array.isArray(sfx.col) ? [...sfx.col] : [...base.col],
+          rawOverrides: sfx.rawOverrides && typeof sfx.rawOverrides === 'object' ? { ...sfx.rawOverrides } : {},
+        };
+        this.fixtureStates.set(id, merged);
+      }
+    }
+  }
+
   syncFixtures(fixtures = []) {
     const validIds = new Set();
     for (const fx of fixtures) {
@@ -316,7 +384,6 @@ export class ConcertShowDesk {
 
   applyToSelected(fixtures = [], patch) {
     this.fade = null;
-    this.activeSceneId = null;
     const targets = fixtures.filter(f => this.selectedIds.has(f.id));
     for (let i = 0; i < targets.length; i++) {
       const st = this.getFixtureState(targets[i]);
@@ -331,7 +398,6 @@ export class ConcertShowDesk {
 
   applyPositionPreset(fixtures = [], presetId) {
     this.fade = null;
-    this.activeSceneId = null;
     const targets = fixtures.filter(f => this.selectedIds.has(f.id));
     targets.forEach((fx, idx) => {
       const st = this.getFixtureState(fx);
@@ -502,6 +568,53 @@ export class ConcertShowDesk {
       duration: dur,
       from: { groupMasters: { ...this.groupMasters }, fixtures: fromFixtures },
       to: { groupMasters: toMasters, fixtures: toFixtures },
+    };
+    return true;
+  }
+
+  releaseScene(fixtures = [], fadeSec = this.fadeTime) {
+    this.syncFixtures(fixtures);
+    this.activeSceneId = null;
+
+    const toFixtures = {};
+    const fromFixtures = {};
+    for (const fx of fixtures) {
+      const cur = this.getFixtureState(fx);
+      fromFixtures[fx.id] = { ...cur, col: [...cur.col], rawOverrides: { ...(cur.rawOverrides || {}) } };
+      toFixtures[fx.id] = {
+        ...cur,
+        dimmer: 0,
+        strobe: 0,
+        moveFx: 'static',
+        prism: 0,
+        prismRot: 0,
+        col: [...cur.col],
+        rawOverrides: { ...(cur.rawOverrides || {}) },
+      };
+    }
+
+    const dur = Math.max(0, Number(fadeSec) || 0);
+    if (dur <= 0.02) {
+      this.fade = null;
+      for (const [id, st] of Object.entries(toFixtures)) {
+        this.fixtureStates.set(id, st);
+      }
+      return true;
+    }
+
+    for (const fx of fixtures) {
+      const cur = this.getFixtureState(fx);
+      cur.strobe = 0;
+      cur.moveFx = 'static';
+      cur.prism = 0;
+      cur.prismRot = 0;
+    }
+
+    this.fade = {
+      elapsed: 0,
+      duration: dur,
+      from: { groupMasters: { ...this.groupMasters }, fixtures: fromFixtures },
+      to: { groupMasters: { ...this.groupMasters }, fixtures: toFixtures },
     };
     return true;
   }

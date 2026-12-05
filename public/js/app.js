@@ -161,10 +161,14 @@ edTabBtns.forEach(btn => {
 
 let lastControlMode = 'live';
 
-function setAppMode(nextMode) {
+function setAppMode(nextMode, fromRemoteSync = false) {
   appMode = (nextMode === 'editor' || nextMode === 'show' || nextMode === 'setup') ? nextMode : 'live';
   if (appMode === 'live' || appMode === 'show') {
     lastControlMode = appMode;
+    if (!fromRemoteSync) {
+      if (isRemoteSyncMode()) sendRemoteCmd('set_control_mode', { mode: appMode });
+      else pushSyncState(true);
+    }
   }
   workspaceEl.dataset.mode = appMode;
   document.body.dataset.mode = appMode;
@@ -907,6 +911,22 @@ function renderPalettes() {
 // ---------------------------------------------------------------------------
 let latestHwStatus = null;
 let syncPushTimer = null;
+let deskRemoteTimer = null;
+let deskLastLocalEditMs = 0;
+
+function notifyDeskChanged(immediate = false) {
+  deskLastLocalEditMs = performance.now();
+  if (isRemoteSyncMode()) {
+    const sendNow = () => {
+      sendRemoteCmd('desk_sync', { state: showDesk.exportState(), activeMode: 'show' });
+    };
+    clearTimeout(deskRemoteTimer);
+    if (immediate) sendNow();
+    else deskRemoteTimer = setTimeout(sendNow, 30);
+  } else {
+    pushSyncState(immediate);
+  }
+}
 
 function wsSend(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -967,6 +987,7 @@ function pushSyncState(immediate = false) {
   const sendNow = () => {
     wsSend({
       type: 'sync_state',
+      controlMode: lastControlMode,
       running: Boolean(engine.running),
       audioMode: engine.audioMode || 'demo',
       demoBpm: engine.demoBpm || 128,
@@ -978,6 +999,8 @@ function pushSyncState(immediate = false) {
       holdBlinder: Boolean(engine.holdBlinder),
       testScene: engine.testScene || 'off',
       settings: { ...engine.settings },
+      desk: showDesk.exportState(),
+      concertScenes: showDesk.scenes,
     });
   };
   clearTimeout(syncPushTimer);
@@ -987,6 +1010,9 @@ function pushSyncState(immediate = false) {
 
 function applySyncState(st) {
   if (!st || isMasterClient) return;
+  if (st.controlMode === 'show' || st.controlMode === 'live') {
+    lastControlMode = st.controlMode;
+  }
   engine.running = Boolean(st.running);
   engine.audioMode = st.audioMode || 'demo';
   engine.demoBpm = Number(st.demoBpm) || 128;
@@ -1013,6 +1039,24 @@ function applySyncState(st) {
   syncShowRunUI();
   setAudioButtons(engine.audioMode);
   syncShowControlsFromEngine();
+
+  if (Array.isArray(st.concertScenes) && st.concertScenes.length) {
+    showDesk.loadScenes(st.concertScenes);
+    if (appMode === 'show') renderDeskScenes();
+  }
+  if (st.desk && typeof st.desk === 'object' && (performance.now() - deskLastLocalEditMs > 280)) {
+    showDesk.importState(st.desk);
+    if (appMode === 'show') {
+      syncDeskActionButtons();
+      renderDeskScenes();
+      updateDeskFixtureTileVisuals();
+      const draggingRange = document.activeElement?.tagName === 'INPUT' && document.activeElement?.type === 'range';
+      if (!draggingRange) {
+        renderDeskGroupFaders();
+        syncDeskProgrammerFromSelection();
+      }
+    }
+  }
 }
 
 function handleRemoteCmd(msg) {
@@ -1090,6 +1134,69 @@ function handleRemoteCmd(msg) {
         pushSyncState(false);
       }
       break;
+    case 'set_control_mode': {
+      const targetMode = msg.mode === 'show' ? 'show' : 'live';
+      lastControlMode = targetMode;
+      if (appMode === 'live' || appMode === 'show') {
+        setAppMode(targetMode, true);
+      }
+      pushSyncState(true);
+      break;
+    }
+    case 'desk_sync': {
+      lastControlMode = 'show';
+      if (appMode === 'live') setAppMode('show', true);
+      if (msg.state && typeof msg.state === 'object') {
+        showDesk.importState(msg.state);
+      }
+      if (appMode === 'show') {
+        syncDeskActionButtons();
+        updateDeskFixtureTileVisuals();
+        renderDeskGroupFaders();
+        syncDeskProgrammerFromSelection();
+        renderDeskScenes();
+      }
+      pushSyncState(false);
+      break;
+    }
+    case 'desk_recall_scene': {
+      lastControlMode = 'show';
+      if (appMode === 'live') setAppMode('show', true);
+      if (msg.sceneId) {
+        const fade = Number.isFinite(msg.fadeTime) ? msg.fadeTime : showDesk.fadeTime;
+        showDesk.fadeTime = fade;
+        showDesk.recallScene(String(msg.sceneId), engine.fixtures, fade);
+        if (appMode === 'show') renderShowDeskAll();
+        pushSyncState(true);
+      }
+      break;
+    }
+    case 'desk_release_scene': {
+      lastControlMode = 'show';
+      if (appMode === 'live') setAppMode('show', true);
+      const fade = Number.isFinite(msg.fadeTime) ? msg.fadeTime : showDesk.fadeTime;
+      showDesk.fadeTime = fade;
+      showDesk.releaseScene(engine.fixtures, fade);
+      if (appMode === 'show') renderShowDeskAll();
+      pushSyncState(true);
+      break;
+    }
+    case 'desk_set_scenes': {
+      if (Array.isArray(msg.scenes)) {
+        showDesk.loadScenes(msg.scenes);
+        persistConcertScenes(false);
+        if (appMode === 'show') renderDeskScenes();
+        pushSyncState(true);
+      }
+      break;
+    }
+    case 'desk_load_concert_rig': {
+      lastControlMode = 'show';
+      if (appMode === 'live') setAppMode('show', true);
+      loadWolfmixConcertRig(false);
+      pushSyncState(true);
+      break;
+    }
     default:
       break;
   }
@@ -1164,6 +1271,8 @@ function connectWs() {
           renderFixtureInspector();
           renderUnifiedDmxList();
           updateEditorToolbarState();
+          showDesk.syncFixtures(engine.fixtures);
+          if (appMode === 'show') renderShowDeskAll();
         }
         if (typeof msg.logoUrl === 'string') {
           if (appConfig) appConfig.logoUrl = msg.logoUrl;
@@ -1182,9 +1291,15 @@ function connectWs() {
           syncShowControlsFromEngine();
         }
         renderLiveCues();
+        if (Array.isArray(msg.config.concertScenes)) {
+          showDesk.loadScenes(msg.config.concertScenes);
+          if (appMode === 'show') renderDeskScenes();
+        }
         if (Array.isArray(msg.config.rigFixtures)) {
           engine.fixtures = msg.config.rigFixtures.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
           engine.act.fill(1);
+          showDesk.syncFixtures(engine.fixtures);
+          if (appMode === 'show') renderShowDeskAll();
           renderFixtureInspector();
           renderUnifiedDmxList();
           updateEditorToolbarState();
@@ -3621,34 +3736,35 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       showDesk.blackout = !showDesk.blackout;
       syncDeskActionButtons();
+      notifyDeskChanged(true);
       return;
     }
     if (e.key === 'f' || e.key === 'F') {
       showDesk.holdBlinder = true;
       syncDeskActionButtons();
+      notifyDeskChanged(true);
       return;
     }
     if (e.key === 's' || e.key === 'S') {
       showDesk.holdStrobe = true;
       syncDeskActionButtons();
+      notifyDeskChanged(true);
       return;
     }
     if (e.key === 'p' || e.key === 'P') {
       showDesk.freeze = !showDesk.freeze;
       syncDeskActionButtons();
+      notifyDeskChanged(true);
       return;
     }
     if (e.key === 't' || e.key === 'T') {
-      engine.tapBpm();
+      if (isRemoteSyncMode()) sendRemoteCmd('tap_bpm');
+      else { engine.tapBpm(); pushSyncState(true); }
       return;
     }
     if (e.key >= '1' && e.key <= '8') {
       const sc = showDesk.scenes[Number(e.key) - 1];
-      if (sc) {
-        showDesk.recallScene(sc.id, engine.fixtures, showDesk.fadeTime);
-        renderShowDeskAll();
-        showToast(`Szene: ${sc.name} (${showDesk.fadeTime}s Fade)`);
-      }
+      if (sc) triggerDeskRecallScene(sc);
     }
     return;
   }
@@ -3679,8 +3795,8 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keyup', (e) => {
   if (appMode === 'show') {
-    if (e.key === 's' || e.key === 'S') { showDesk.holdStrobe = false; syncDeskActionButtons(); }
-    else if (e.key === 'f' || e.key === 'F') { showDesk.holdBlinder = false; syncDeskActionButtons(); }
+    if (e.key === 's' || e.key === 'S') { showDesk.holdStrobe = false; syncDeskActionButtons(); notifyDeskChanged(true); }
+    else if (e.key === 'f' || e.key === 'F') { showDesk.holdBlinder = false; syncDeskActionButtons(); notifyDeskChanged(true); }
     return;
   }
   if (e.key === 's' || e.key === 'S') setHoldStrobe(false);
@@ -3692,14 +3808,70 @@ window.addEventListener('keyup', (e) => {
 // ---------------------------------------------------------------------------
 let deskProgTab = 'color';
 
-function persistConcertScenes() {
-  if (!appConfig) return;
-  appConfig.concertScenes = showDesk.scenes;
+function persistConcertScenes(broadcast = true) {
+  if (isRemoteSyncMode()) {
+    if (broadcast) sendRemoteCmd('desk_set_scenes', { scenes: showDesk.scenes });
+    return;
+  }
+  if (appConfig) appConfig.concertScenes = showDesk.scenes;
   fetch('/api/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ concertScenes: showDesk.scenes }),
   }).catch(() => {});
+  if (broadcast) pushSyncState(true);
+}
+
+function triggerDeskReleaseScene() {
+  deskLastLocalEditMs = performance.now();
+  showDesk.releaseScene(engine.fixtures, showDesk.fadeTime);
+  renderShowDeskAll();
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('desk_release_scene', { fadeTime: showDesk.fadeTime });
+  } else {
+    pushSyncState(true);
+  }
+  showToast(`Szene abgewählt (${showDesk.fadeTime}s Fade)`);
+}
+
+function triggerDeskRecallScene(sc) {
+  if (!sc) return;
+  // Clicking the already active scene toggles it OFF cleanly!
+  if (showDesk.activeSceneId === sc.id) {
+    triggerDeskReleaseScene();
+    return;
+  }
+  deskLastLocalEditMs = performance.now();
+  showDesk.recallScene(sc.id, engine.fixtures, showDesk.fadeTime);
+  renderShowDeskAll();
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('desk_recall_scene', { sceneId: sc.id, fadeTime: showDesk.fadeTime });
+  } else {
+    pushSyncState(true);
+  }
+  showToast(`Szene: ${sc.name} (${showDesk.fadeTime}s Fade)`);
+}
+
+function loadWolfmixConcertRig(fromUi = true) {
+  if (fromUi && isRemoteSyncMode()) {
+    sendRemoteCmd('desk_load_concert_rig');
+    showToast('Konzert-Patch wird am PC geladen...');
+    return;
+  }
+  const savedName = 'Konzert-Setup (Wolfmix Patch)';
+  const src = appConfig?.savedRigs?.[savedName] || buildPresetRig('concert_wolfmix');
+  engine.fixtures = src.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
+  engine.settings.preset = appConfig?.savedRigs?.[savedName] ? `saved:${savedName}` : 'concert_wolfmix';
+  engine.act.fill(1);
+  persistRig(true);
+  sendRigUpdate();
+  showDesk.syncFixtures(engine.fixtures);
+  showDesk.recallScene('sc_einlass', engine.fixtures, 0);
+  renderShowDeskAll();
+  if (fromUi) {
+    pushSyncState(true);
+    showToast('Konzert-Patch geladen: 4× UP-B200M, 2× DMH 300, Co6 Flood, 6× Dimmer');
+  }
 }
 
 function syncDeskActionButtons() {
@@ -3770,6 +3942,7 @@ function renderDeskGroupFaders() {
   mRange.addEventListener('input', () => {
     showDesk.grandMaster = Number(mRange.value) / 100;
     mVal.textContent = `${mRange.value}%`;
+    notifyDeskChanged(false);
   });
   box.appendChild(mStrip);
 
@@ -3794,15 +3967,19 @@ function renderDeskGroupFaders() {
     rng.addEventListener('input', () => {
       showDesk.groupMasters[g] = Number(rng.value) / 100;
       valEl.textContent = `${rng.value}%`;
+      notifyDeskChanged(false);
     });
     strip.querySelector('[data-act="mute"]').addEventListener('click', () => {
       showDesk.groupMutes[g] = !showDesk.groupMutes[g];
       renderDeskGroupFaders();
+      notifyDeskChanged(true);
     });
     const flashBtn = strip.querySelector('[data-act="flash"]');
     const setFlash = (on) => {
+      if (showDesk.groupFlash[g] === on) return;
       showDesk.groupFlash[g] = on;
       flashBtn.classList.toggle('btn-active', on);
+      notifyDeskChanged(true);
     };
     flashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); setFlash(true); });
     flashBtn.addEventListener('pointerup', () => setFlash(false));
@@ -3838,6 +4015,7 @@ function renderDeskGroupFaders() {
         st.dimmer = Number(rng.value) / 100;
         vEl.textContent = `${rng.value}%`;
         updateDeskFixtureTileVisuals();
+        notifyDeskChanged(false);
       });
       dimBank.appendChild(cell);
     });
@@ -4039,6 +4217,7 @@ function renderDeskRawChannels() {
       for (const fx of list) showDesk.setRawOverride(fx.id, idx, v);
       row.classList.add('overridden');
       out.textContent = String(v);
+      notifyDeskChanged(false);
     });
     listEl.appendChild(row);
   });
@@ -4057,11 +4236,7 @@ function renderDeskScenes() {
       <span class="desk-scene-num">${keyHint}</span>
       <span>${sc.name}</span>
     `;
-    btn.addEventListener('click', () => {
-      showDesk.recallScene(sc.id, engine.fixtures, showDesk.fadeTime);
-      renderShowDeskAll();
-      showToast(`Szene: ${sc.name} (${showDesk.fadeTime}s Fade)`);
-    });
+    btn.addEventListener('click', () => triggerDeskRecallScene(sc));
     grid.appendChild(btn);
   });
 }
@@ -4095,6 +4270,7 @@ function renderShowDeskAll() {
         });
         updateDeskFixtureTileVisuals();
         syncDeskProgrammerFromSelection();
+        notifyDeskChanged(true);
       });
       swBox.appendChild(btn);
     });
@@ -4111,6 +4287,7 @@ function renderShowDeskAll() {
       btn.addEventListener('click', () => {
         showDesk.applyPositionPreset(engine.fixtures, pr.id);
         syncDeskProgrammerFromSelection();
+        notifyDeskChanged(true);
       });
       posBox.appendChild(btn);
     });
@@ -4127,6 +4304,7 @@ function renderShowDeskAll() {
     });
     fxSel.addEventListener('change', () => {
       showDesk.applyToSelected(engine.fixtures, { moveFx: fxSel.value });
+      notifyDeskChanged(true);
     });
   }
 
@@ -4144,20 +4322,28 @@ function renderShowDeskAll() {
   document.getElementById('deskDmxLiveBtn')?.addEventListener('click', () => {
     showDesk.dmxLive = !showDesk.dmxLive;
     syncDeskActionButtons();
+    notifyDeskChanged(true);
     showToast(showDesk.dmxLive ? 'SHOW Lichtpult: DMX-Ausgabe AKTIV' : 'SHOW Lichtpult: Standby (DMX 0)');
   });
   document.getElementById('deskBlackoutBtn')?.addEventListener('click', () => {
     showDesk.blackout = !showDesk.blackout;
     syncDeskActionButtons();
+    notifyDeskChanged(true);
   });
   document.getElementById('deskFreezeBtn')?.addEventListener('click', () => {
     showDesk.freeze = !showDesk.freeze;
     syncDeskActionButtons();
+    notifyDeskChanged(true);
   });
   const bindHold = (id, prop) => {
     const el = document.getElementById(id);
     if (!el) return;
-    const set = (on) => { showDesk[prop] = on; syncDeskActionButtons(); };
+    const set = (on) => {
+      if (showDesk[prop] === on) return;
+      showDesk[prop] = on;
+      syncDeskActionButtons();
+      notifyDeskChanged(true);
+    };
     el.addEventListener('pointerdown', (e) => { e.preventDefault(); set(true); });
     el.addEventListener('pointerup', () => set(false));
     el.addEventListener('pointerleave', () => set(false));
@@ -4167,19 +4353,7 @@ function renderShowDeskAll() {
   bindHold('deskStrobeBtn', 'holdStrobe');
 
   // 1-Click Wolfmix Concert Patch Loader
-  document.getElementById('deskLoadConcertRigBtn')?.addEventListener('click', () => {
-    const savedName = 'Konzert-Setup (Wolfmix Patch)';
-    const src = appConfig?.savedRigs?.[savedName] || buildPresetRig('concert_wolfmix');
-    engine.fixtures = src.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
-    engine.settings.preset = appConfig?.savedRigs?.[savedName] ? `saved:${savedName}` : 'concert_wolfmix';
-    engine.act.fill(1);
-    persistRig(true);
-    sendRigUpdate();
-    showDesk.syncFixtures(engine.fixtures);
-    showDesk.recallScene('sc_einlass', engine.fixtures, 0);
-    renderShowDeskAll();
-    showToast('Konzert-Patch geladen: 4× UP-B200M, 2× DMH 300, Co6 Flood, 6× Dimmer');
-  });
+  document.getElementById('deskLoadConcertRigBtn')?.addEventListener('click', () => loadWolfmixConcertRig(true));
 
   // Dimmer Bank quick buttons
   const setAllDimmers = (val) => {
@@ -4188,6 +4362,7 @@ function renderShowDeskAll() {
       .forEach((f) => { showDesk.getFixtureState(f).dimmer = val; });
     renderDeskGroupFaders();
     updateDeskFixtureTileVisuals();
+    notifyDeskChanged(true);
   };
   document.getElementById('deskDimmersAll0Btn')?.addEventListener('click', () => setAllDimmers(0));
   document.getElementById('deskDimmersAll70Btn')?.addEventListener('click', () => setAllDimmers(0.7));
@@ -4211,13 +4386,14 @@ function renderShowDeskAll() {
   document.getElementById('deskLocateSelBtn')?.addEventListener('click', () => {
     const primary = showDesk.getPrimarySelected(engine.fixtures);
     if (primary) {
-      dmxEngine.locateFixture(primary.id, 2000);
+      triggerLocateFixture(primary, 2000);
       showToast(`Test-Flash: ${primary.name} (DMX ${primary.addr})`);
     }
   });
   document.getElementById('deskHomeSelBtn')?.addEventListener('click', () => {
     showDesk.homeSelected(engine.fixtures);
     renderShowDeskAll();
+    notifyDeskChanged(true);
   });
 
   // Dimmer, Strobe, Shutter & Color sliders
@@ -4229,6 +4405,7 @@ function renderShowDeskAll() {
       const v = Number(el.value);
       if (out) out.textContent = fmt(v);
       applyFn(v);
+      notifyDeskChanged(false);
     });
   };
 
@@ -4245,6 +4422,7 @@ function renderShowDeskAll() {
       renderDeskGroupFaders();
       updateDeskFixtureTileVisuals();
       syncDeskProgrammerFromSelection();
+      notifyDeskChanged(true);
     });
   });
 
@@ -4253,6 +4431,7 @@ function renderShowDeskAll() {
     const nextClosed = !(primary ? showDesk.getFixtureState(primary).shutterClosed : false);
     showDesk.applyToSelected(engine.fixtures, { shutterClosed: nextClosed });
     syncDeskProgrammerFromSelection();
+    notifyDeskChanged(true);
   });
 
   bindNumSlider('deskStrobeSlider', 'deskStrobeOut', (v) => {
@@ -4265,6 +4444,7 @@ function renderShowDeskAll() {
     updateDeskFixtureTileVisuals();
     const cwBtn = document.getElementById('deskColorWheelAutoBtn');
     if (cwBtn) { cwBtn.textContent = 'Farbrad: Auto'; cwBtn.classList.add('btn-active'); }
+    notifyDeskChanged(false);
   });
 
   bindNumSlider('deskWhiteSlider', 'deskWhiteOut', (v) => {
@@ -4284,6 +4464,7 @@ function renderShowDeskAll() {
   document.getElementById('deskColorWheelAutoBtn')?.addEventListener('click', () => {
     showDesk.applyToSelected(engine.fixtures, { colorWheel: null });
     syncDeskProgrammerFromSelection();
+    notifyDeskChanged(true);
   });
 
   // Pan/Tilt XY Pad + Sliders
@@ -4303,6 +4484,7 @@ function renderShowDeskAll() {
     const po = document.getElementById('deskPanOut'); if (po) po.textContent = `${pPct}%`;
     const ts = document.getElementById('deskTiltSlider'); if (ts) ts.value = String(tPct);
     const to = document.getElementById('deskTiltOut'); if (to) to.textContent = `${tPct}%`;
+    notifyDeskChanged(false);
   };
   if (xyPad) {
     xyPad.addEventListener('pointerdown', (e) => {
@@ -4311,7 +4493,7 @@ function renderShowDeskAll() {
       applyXy(e.clientX, e.clientY);
     });
     xyPad.addEventListener('pointermove', (e) => { if (xyDragging) applyXy(e.clientX, e.clientY); });
-    xyPad.addEventListener('pointerup', () => { xyDragging = false; });
+    xyPad.addEventListener('pointerup', () => { xyDragging = false; notifyDeskChanged(true); });
     xyPad.addEventListener('pointercancel', () => { xyDragging = false; });
   }
 
@@ -4329,6 +4511,7 @@ function renderShowDeskAll() {
   bindNumSlider('deskFxSpreadSlider', 'deskFxSpreadOut', (v) => showDesk.applyToSelected(engine.fixtures, { fxSpread: v / 100 }), v => `${v}%`);
   document.getElementById('deskBeatSyncChk')?.addEventListener('change', (e) => {
     showDesk.beatSync = e.target.checked;
+    notifyDeskChanged(true);
   });
 
   // Beam & Optics Sliders
@@ -4347,15 +4530,21 @@ function renderShowDeskAll() {
   document.getElementById('deskClearRawBtn')?.addEventListener('click', () => {
     showDesk.clearRawOverrides(engine.fixtures);
     renderDeskRawChannels();
+    notifyDeskChanged(true);
     showToast('Manuelle DMX-Kanal-Overrides zurückgesetzt');
   });
 
-  // Fade Time Selector
+  // Fade Time Selector & Release Scene
   document.querySelectorAll('.desk-fade-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       showDesk.fadeTime = Number(btn.dataset.fade) || 0;
       document.querySelectorAll('.desk-fade-btn').forEach(b => b.classList.toggle('btn-active', b === btn));
+      notifyDeskChanged(true);
     });
+  });
+
+  document.getElementById('deskReleaseSceneBtn')?.addEventListener('click', () => {
+    triggerDeskReleaseScene();
   });
 
   // Scene Management (Save, Overwrite, Delete)

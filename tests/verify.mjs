@@ -640,6 +640,28 @@ await test('ConcertShowDesk + Wolfmix Concert Rig (4x UP-B200M, 2x DMH300 CMY, C
   assert.equal(u[78], 0, 'Blackout DMH 300 Shutter Closed = 0');
   assert.equal(u[128], 0, 'Blackout Co6 Dimmer = 0');
   assert.equal(u[119], 0, 'Blackout Dimmer 6 = 0');
+
+  // 4. Phone Remote -> PC Master state sync round-trip (exportState / importState)
+  const phoneDesk = new deskMod.ConcertShowDesk();
+  phoneDesk.syncFixtures(rig);
+  phoneDesk.dmxLive = true;
+  phoneDesk.grandMaster = 0.85;
+  phoneDesk.groupMasters.C = 0.5;
+  phoneDesk.selectGroup(rig, 'C');
+  phoneDesk.applyToSelected(rig, { dimmer: 1.0, col: [1, 0, 1], white: 0 });
+  phoneDesk.setRawOverride('b200_1', 14, 195);
+
+  const pcDesk = new deskMod.ConcertShowDesk();
+  pcDesk.syncFixtures(rig);
+  pcDesk.importState(phoneDesk.exportState());
+  assert.equal(pcDesk.dmxLive, true, 'Synced dmxLive must be true on PC Master');
+  assert.equal(pcDesk.grandMaster, 0.85, 'Synced grandMaster must match Phone');
+  assert.equal(pcDesk.groupMasters.C, 0.5, 'Synced Group C master must match Phone');
+  assert.equal(pcDesk.getFixtureState('b200_1').rawOverrides[14], 195, 'Synced Raw DMX override must match Phone');
+  const syncFrame = pcDesk.step(0.02, rig, profiles);
+  const syncU = dmx.compute(syncFrame, rig, profiles);
+  assert.ok(syncU[128] > 90 && syncU[128] < 120, `Synced Co6 dimmer (0.5 * 0.85 * 255 ≈ 108), got ${syncU[128]}`);
+  assert.equal(syncU[14], 195, 'Synced UP-B200M #1 CH15 override must output 195 on PC Master');
 });
 
 await test('DmxUniverseEngine setTestPose drives Pan/Tilt directly to Min/Mid/Max limits', () => {
