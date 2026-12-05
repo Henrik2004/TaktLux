@@ -22,7 +22,9 @@
 
       <nav class="mode-nav" aria-label="Arbeitsbereich">
         <button type="button" class="mode-nav-btn" data-mode="live" aria-current="page" data-i18n="nav.live">LIVE</button>
+        <button type="button" class="mode-nav-btn" data-mode="show" data-i18n="nav.show">SHOW</button>
         <button type="button" class="mode-nav-btn" data-mode="editor" data-i18n="nav.editor">EDITOR</button>
+        <button type="button" class="mode-nav-btn" data-mode="setup" data-i18n="nav.setup">SETUP</button>
       </nav>
       <span class="remote-pill" id="remoteModePill" hidden data-i18n="remote.pill">Fernsteuerung (PC)</span>
     </div>
@@ -54,8 +56,23 @@
   </header>
 
   <main class="workspace" id="workspace" data-mode="live">
-    <!-- LEFT COLUMN: Big Stage Monitor (shared cleanly by LIVE & EDITOR) -->
+    <!-- LEFT COLUMN: Big Stage Monitor (shared cleanly by LIVE, SHOW & EDITOR) -->
     <section class="stage-col">
+      <!-- Concert Desk Action Bar (SHOW mode only) -->
+      <div class="card show-only-block desk-action-bar">
+        <div class="row-inline" style="flex-wrap:wrap;gap:8px;flex:1">
+          <button type="button" class="btn-run" id="deskDmxLiveBtn" aria-pressed="false" data-i18n="show.dmx_live">▶ DMX LIVE</button>
+          <button type="button" class="btn-sm btn-danger-subtle" id="deskBlackoutBtn" aria-pressed="false" title="Leertaste">BLACKOUT</button>
+          <button type="button" class="btn-sm" id="deskBlinderBtn" title="Gedrückt halten für Blinder">HOLD BLINDER</button>
+          <button type="button" class="btn-sm" id="deskStrobeBtn" title="Gedrückt halten für Strobe">HOLD STROBE</button>
+          <button type="button" class="btn-sm" id="deskFreezeBtn" aria-pressed="false" title="Bewegungen einfrieren">FREEZE</button>
+        </div>
+        <div class="row-inline" style="gap:8px">
+          <button type="button" class="btn-sm" id="deskLoadConcertRigBtn" data-i18n="show.load_concert_rig" title="Wolfmix Konzert-Patch (4× UP-B200M, 2× DMH 300, Co6 Flood, 6× Dimmer) laden">Konzert-Patch</button>
+          <span class="badge-mono" id="deskStatusBadge">STANDBY</span>
+        </div>
+      </div>
+
       <!-- Slim Editor Bar (EDITOR mode only) -->
       <div class="card editor-top-bar">
         <div class="editor-bar-left">
@@ -79,7 +96,11 @@
       </div>
 
       <!-- Stage Canvas Card -->
-      <div class="card stage-card">
+      <div class="card stage-card" id="stageCard">
+        <div class="stage-card-head">
+          <span class="stage-card-title" data-i18n="stage.preview_title">Bühnen-Vorschau</span>
+          <button type="button" class="btn-sm" id="stageCollapseBtn" aria-expanded="true" aria-controls="stageDropZone">▾ Einklappen</button>
+        </div>
         <div class="stage-wrap" id="stageDropZone">
           <canvas id="previewCanvas" width="1280" height="720"></canvas>
           <div class="stage-overlay-bar">
@@ -186,7 +207,260 @@
           </label>
         </div>
       </div>
+
+      <!-- Concert Fader Bank: Grand Master + Groups A/B/C/D + 6ch Dimmer Pack (SHOW mode only) -->
+      <div class="card show-only-block">
+        <div class="card-header" style="margin-bottom:8px">
+          <h2 class="card-title" data-i18n="show.faders_title">Lichtpult — Master, Gruppen &amp; Dimmer</h2>
+          <span class="badge-mono" id="deskActiveRigLabel">Rig</span>
+        </div>
+        <div class="desk-fader-grid" id="deskGroupFaders"></div>
+        <div class="desk-dimmer-section" id="deskDimmerSection" hidden>
+          <div class="desk-subhead">
+            <span data-i18n="show.dimmers_label">Einzel-Dimmer (Frontlicht / Gruppe D)</span>
+            <div class="row-inline">
+              <button type="button" class="btn-sm" id="deskDimmersAll0Btn">Alle 0%</button>
+              <button type="button" class="btn-sm" id="deskDimmersAll70Btn">Alle 70%</button>
+              <button type="button" class="btn-sm" id="deskDimmersAll100Btn">Alle 100%</button>
+            </div>
+          </div>
+          <div class="desk-dimmer-bank" id="deskDimmerBank"></div>
+        </div>
+      </div>
+
+      <!-- Concert Scenes / Cues with Crossfade (SHOW mode only) -->
+      <div class="card show-only-block">
+        <div class="card-header" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <h2 class="card-title" data-i18n="show.scenes_title">Konzert-Szenen (Cues)</h2>
+          <div class="row-inline" style="gap:4px">
+            <span style="font-size:11px;color:var(--text-dim)" data-i18n="show.fade_label">Fade:</span>
+            <button type="button" class="btn-sm desk-fade-btn" data-fade="0">0s</button>
+            <button type="button" class="btn-sm desk-fade-btn" data-fade="0.5">0.5s</button>
+            <button type="button" class="btn-sm desk-fade-btn btn-active" data-fade="1.5">1.5s</button>
+            <button type="button" class="btn-sm desk-fade-btn" data-fade="3">3s</button>
+            <button type="button" class="btn-sm desk-fade-btn" data-fade="5">5s</button>
+          </div>
+        </div>
+        <div class="desk-scene-grid" id="deskSceneGrid"></div>
+        <div class="row-inline" style="margin-top:10px;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div class="row-inline" style="flex:1;min-width:180px">
+            <input type="text" id="deskSceneNameInput" style="flex:1" data-i18n-placeholder="show.scene_name_ph" placeholder="Neue Szene benennen (z. B. Zugabe)...">
+            <button type="button" class="btn-primary btn-sm" id="deskSaveSceneBtn" data-i18n="show.save_scene">+ Speichern</button>
+          </div>
+          <div class="row-inline">
+            <button type="button" class="btn-sm" id="deskOverwriteSceneBtn" data-i18n="show.overwrite_scene">Aktive überschreiben</button>
+            <button type="button" class="btn-sm btn-danger-subtle" id="deskDeleteSceneBtn" data-i18n="show.delete_scene">Löschen</button>
+          </div>
+        </div>
+      </div>
     </section>
+
+    <!-- RIGHT COLUMN (SHOW MODE): Fixture Selector + Lichtpult Programmer -->
+    <aside class="show-panel-col" aria-label="Konzert-Lichtpult Programmer">
+      <!-- 1. Selection Card: Groups, Types & Individual Fixtures -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom:8px">
+          <h2 class="card-title" data-i18n="show.select_title">Auswahl (Einzeln / Gruppe / Art)</h2>
+          <span class="badge-mono" id="deskSelCount">0 ausgewählt</span>
+        </div>
+
+        <div class="desk-chip-row" id="deskQuickSelectRow">
+          <button type="button" class="cat-chip" data-desksel="all">Alle</button>
+          <button type="button" class="cat-chip" data-desksel="grp:A">Gruppe A</button>
+          <button type="button" class="cat-chip" data-desksel="grp:B">Gruppe B</button>
+          <button type="button" class="cat-chip" data-desksel="grp:C">Gruppe C</button>
+          <button type="button" class="cat-chip" data-desksel="grp:D">Gruppe D</button>
+          <button type="button" class="cat-chip" data-desksel="odd">Ungerade</button>
+          <button type="button" class="cat-chip" data-desksel="even">Gerade</button>
+          <button type="button" class="cat-chip" data-desksel="none">Keine</button>
+        </div>
+
+        <div class="desk-chip-row" id="deskTypeChips" style="margin-top:6px"></div>
+
+        <div class="desk-fixture-tiles" id="deskFixtureTiles"></div>
+
+        <div class="row-inline" style="margin-top:8px;justify-content:space-between">
+          <button type="button" class="btn-sm" id="deskLocateSelBtn" data-i18n="show.locate_sel">Test-Flash</button>
+          <button type="button" class="btn-sm" id="deskHomeSelBtn" data-i18n="show.home_sel">Home / Offen</button>
+        </div>
+      </div>
+
+      <!-- 2. Programmer Card (Tabbed: Licht & Farbe | Bewegung | Optik | Raw DMX) -->
+      <div class="card">
+        <div class="tab-bar" role="tablist" aria-label="Lichtpult-Attribute" style="margin-bottom:12px">
+          <button type="button" class="tab-btn desk-prog-tab" role="tab" aria-selected="true" data-desktab="color" data-i18n="show.tab_color">Licht &amp; Farbe</button>
+          <button type="button" class="tab-btn desk-prog-tab" role="tab" aria-selected="false" data-desktab="motion" data-i18n="show.tab_motion">Bewegung</button>
+          <button type="button" class="tab-btn desk-prog-tab" role="tab" aria-selected="false" data-desktab="optics" data-i18n="show.tab_optics">Optik &amp; Modus</button>
+          <button type="button" class="tab-btn desk-prog-tab" role="tab" aria-selected="false" data-desktab="raw" data-i18n="show.tab_raw">DMX Raw</button>
+        </div>
+
+        <!-- Programmer Tab 1: Intensity, Strobe & Color -->
+        <div class="desk-prog-pane active" id="desktab-color">
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <label class="slider-row">
+              <span>Dimmer</span>
+              <input type="range" id="deskDimSlider" min="0" max="100" value="80">
+              <output id="deskDimOut">80%</output>
+            </label>
+            <div class="row-inline" style="gap:6px">
+              <button type="button" class="btn-sm desk-dim-preset" data-dim="0">0%</button>
+              <button type="button" class="btn-sm desk-dim-preset" data-dim="25">25%</button>
+              <button type="button" class="btn-sm desk-dim-preset" data-dim="50">50%</button>
+              <button type="button" class="btn-sm desk-dim-preset" data-dim="75">75%</button>
+              <button type="button" class="btn-sm desk-dim-preset" data-dim="100">100%</button>
+              <button type="button" class="btn-sm" id="deskShutterToggleBtn" style="margin-left:auto">Shutter: Offen</button>
+            </div>
+            <label class="slider-row">
+              <span>Strobe</span>
+              <input type="range" id="deskStrobeSlider" min="0" max="100" value="0">
+              <output id="deskStrobeOut">Aus</output>
+            </label>
+
+            <div class="desk-swatches" id="deskColorSwatches"></div>
+
+            <div class="row-inline" style="gap:8px;align-items:center">
+              <label style="font-size:12px;color:var(--text-dim)" for="deskColorPicker">Freie Farbe:</label>
+              <input type="color" id="deskColorPicker" value="#ffffff" style="width:42px;height:30px;padding:2px;cursor:pointer">
+              <button type="button" class="btn-sm" id="deskColorWheelAutoBtn" style="margin-left:auto" title="Farbrad wieder automatisch an Farbe koppeln">Farbrad: Auto</button>
+            </div>
+
+            <label class="slider-row">
+              <span>Weiß / W-LED</span>
+              <input type="range" id="deskWhiteSlider" min="0" max="100" value="0">
+              <output id="deskWhiteOut">Auto</output>
+            </label>
+            <label class="slider-row">
+              <span>CTO (Warm)</span>
+              <input type="range" id="deskCtoSlider" min="0" max="255" value="0">
+              <output id="deskCtoOut">0</output>
+            </label>
+            <label class="slider-row">
+              <span>Farbrad (Slot)</span>
+              <input type="range" id="deskColorWheelSlider" min="0" max="255" value="0">
+              <output id="deskColorWheelOut">Auto</output>
+            </label>
+          </div>
+        </div>
+
+        <!-- Programmer Tab 2: Pan/Tilt XY Pad, Position Presets & Movement FX -->
+        <div class="desk-prog-pane" id="desktab-motion">
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <div class="desk-xy-wrap">
+              <div class="desk-xy-pad" id="deskXyPad" role="application" aria-label="Pan und Tilt XY-Steuerfeld">
+                <div class="desk-xy-cross-h"></div>
+                <div class="desk-xy-cross-v"></div>
+                <div class="desk-xy-dot" id="deskXyDot"></div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;flex:1">
+                <label class="slider-row">
+                  <span>Pan</span>
+                  <input type="range" id="deskPanSlider" min="0" max="100" value="50">
+                  <output id="deskPanOut">50%</output>
+                </label>
+                <label class="slider-row">
+                  <span>Tilt</span>
+                  <input type="range" id="deskTiltSlider" min="0" max="100" value="45">
+                  <output id="deskTiltOut">45%</output>
+                </label>
+                <div class="desk-pos-presets" id="deskPosPresets"></div>
+              </div>
+            </div>
+
+            <label class="row-inline" style="font-size:13px">
+              <span style="color:var(--text-dim);min-width:110px">Bewegungs-FX:</span>
+              <select id="deskMoveFxSelect" style="flex:1" aria-label="Bewegungs-Effekt"></select>
+            </label>
+            <label class="slider-row">
+              <span>FX Tempo</span>
+              <input type="range" id="deskFxSpeedSlider" min="5" max="200" value="45">
+              <output id="deskFxSpeedOut">45%</output>
+            </label>
+            <label class="slider-row">
+              <span>FX Größe</span>
+              <input type="range" id="deskFxSizeSlider" min="0" max="100" value="30">
+              <output id="deskFxSizeOut">30%</output>
+            </label>
+            <label class="slider-row">
+              <span>Versatz (Fan)</span>
+              <input type="range" id="deskFxSpreadSlider" min="0" max="100" value="25">
+              <output id="deskFxSpreadOut">25%</output>
+            </label>
+            <label class="chk-row" style="font-size:12px">
+              <input type="checkbox" id="deskBeatSyncChk">
+              <span>FX-Tempo an BPM koppeln</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Programmer Tab 3: Beam, Optics & Modes -->
+        <div class="desk-prog-pane" id="desktab-optics">
+          <div style="display:flex;flex-direction:column;gap:9px">
+            <label class="slider-row">
+              <span>Zoom</span>
+              <input type="range" id="deskZoomSlider" min="0" max="255" value="128">
+              <output id="deskZoomOut">128</output>
+            </label>
+            <label class="slider-row">
+              <span>Focus</span>
+              <input type="range" id="deskFocusSlider" min="0" max="255" value="128">
+              <output id="deskFocusOut">128</output>
+            </label>
+            <label class="slider-row">
+              <span>Frost (Wash)</span>
+              <input type="range" id="deskFrostSlider" min="0" max="255" value="0">
+              <output id="deskFrostOut">0</output>
+            </label>
+            <label class="slider-row">
+              <span>Iris</span>
+              <input type="range" id="deskIrisSlider" min="0" max="255" value="255">
+              <output id="deskIrisOut">255</output>
+            </label>
+            <label class="slider-row">
+              <span>Gobo</span>
+              <input type="range" id="deskGoboSlider" min="0" max="255" value="0">
+              <output id="deskGoboOut">0</output>
+            </label>
+            <label class="slider-row">
+              <span>Gobo-Rot</span>
+              <input type="range" id="deskGoboRotSlider" min="0" max="255" value="0">
+              <output id="deskGoboRotOut">0</output>
+            </label>
+            <label class="slider-row">
+              <span>Prisma</span>
+              <input type="range" id="deskPrismSlider" min="0" max="255" value="0">
+              <output id="deskPrismOut">0</output>
+            </label>
+            <label class="slider-row">
+              <span>Prisma-Rot</span>
+              <input type="range" id="deskPrismRotSlider" min="0" max="255" value="0">
+              <output id="deskPrismRotOut">0</output>
+            </label>
+            <label class="slider-row">
+              <span>PT Speed</span>
+              <input type="range" id="deskPtSpeedSlider" min="0" max="255" value="0">
+              <output id="deskPtSpeedOut">0</output>
+            </label>
+            <label class="slider-row">
+              <span>Control / Lamp</span>
+              <input type="range" id="deskControlSlider" min="0" max="255" value="0">
+              <output id="deskControlOut">0</output>
+            </label>
+          </div>
+        </div>
+
+        <!-- Programmer Tab 4: Live Raw DMX Channel Faders for Primary Selected Fixture -->
+        <div class="desk-prog-pane" id="desktab-raw">
+          <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
+            <strong id="deskRawFixtureTitle" style="font-size:13px">Lampe wählen</strong>
+            <button type="button" class="btn-sm" id="deskClearRawBtn">Overrides löschen</button>
+          </div>
+          <div class="hint-box" style="margin-bottom:8px;font-size:11px">
+            Direkter Zugriff auf jeden einzelnen DMX-Kanal der markierten Lampe — ideal für Lamp-On, Sonder-Modi oder schnelle Kanal-Korrektur beim Soundcheck.
+          </div>
+          <div class="desk-raw-list" id="deskRawChannelList"></div>
+        </div>
+      </div>
+    </aside>
 
     <!-- RIGHT COLUMN (EDITOR MODE): Spacious 3-Tab Panel (Bibliothek | Inspector | DMX-Patch) -->
     <aside class="editor-panel-col" aria-label="Rig & Fixture Editor">
@@ -436,16 +710,9 @@
       </div>
     </aside>
 
-    <!-- RIGHT COLUMN (LIVE MODE): 4-Tab Control Console -->
+    <!-- RIGHT COLUMN (LIVE MODE): Live Performance Pads, Cues & Colors -->
     <aside class="panel-col">
-      <div class="tab-bar" role="tablist">
-        <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="live">Live</button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="setup">Setup</button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="wolfmix">Wolfmix</button>
-        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="dmx">DMX</button>
-      </div>
-
-      <!-- TAB 1: Live Show & Colors -->
+      <!-- Live Show & Colors -->
       <div class="tab-pane active" id="tab-live">
         <div class="card">
           <div class="card-header">
@@ -514,24 +781,106 @@
           <div class="palette-grid" id="paletteGrid"></div>
         </div>
       </div>
+    </aside>
 
-      <!-- TAB 2: Setup (Audio, Rig Preset, Stage Elements & Logo) -->
-      <div class="tab-pane" id="tab-setup">
+    <!-- GLOBAL SETUP PAGE (Clean Tabbed Settings — shared across LIVE, SHOW & EDITOR) -->
+    <section class="setup-page-col" aria-label="Übergreifende Setup-Einstellungen">
+      <div class="tab-bar setup-tab-bar" role="tablist" aria-label="Setup-Bereiche">
+        <button type="button" class="tab-btn setup-tab-btn" role="tab" aria-selected="true" data-setuptab="dmx" data-i18n="setup.tab_dmx">DMX &amp; Ausgänge</button>
+        <button type="button" class="tab-btn setup-tab-btn" role="tab" aria-selected="false" data-setuptab="audio" data-i18n="setup.tab_audio">Audio &amp; Takt</button>
+        <button type="button" class="tab-btn setup-tab-btn" role="tab" aria-selected="false" data-setuptab="stage" data-i18n="setup.tab_stage">Bühne, Rig &amp; Backup</button>
+        <button type="button" class="tab-btn setup-tab-btn" role="tab" aria-selected="false" data-setuptab="wolfmix" data-i18n="setup.tab_wolfmix">Wolfmix Bridge</button>
+      </div>
+
+      <!-- SETUP TAB 1: DMX & Hardware Outputs -->
+      <div class="setup-tab-pane active" id="setuptab-dmx">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" data-i18n="dmx.usb_title">Direktes USB-DMX Interface (FTDI / Enttec)</h2>
+            <button type="button" class="btn-sm" id="scanComBtn" data-i18n="dmx.scan_ports">Ports suchen</button>
+          </div>
+          <div class="status-line" style="margin-bottom:10px">
+            <span class="status-dot" id="usbDmxDot"></span>
+            <span id="usbDmxStatus">Bereit</span>
+          </div>
+          <div class="row-inline">
+            <select id="comPortSelect" style="width:140px" aria-label="Serial / COM Port">
+              <option value="">Port...</option>
+            </select>
+            <select id="dmxProtoSelect" style="flex:1" aria-label="DMX Protokoll">
+              <option value="open_dmx">Enttec Open DMX / FTDI RS485</option>
+              <option value="enttec_pro">Enttec DMX USB Pro</option>
+            </select>
+            <button type="button" class="btn-primary btn-sm" id="usbDmxToggleBtn" data-i18n="dmx.connect">Verbinden</button>
+          </div>
+        </div>
+
+        <div class="setup-pair-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title" data-i18n="dmx.artnet_title">Art-Net UDP (Netzwerk / Node)</h2>
+              <span style="font-size:12px;color:var(--text-dim)" id="artnetCount">Frames: 0</span>
+            </div>
+            <div class="row-inline">
+              <input type="text" id="artnetHost" value="255.255.255.255" style="flex:1" aria-label="Art-Net Ziel-IP">
+              <label style="font-size:12px">Univ
+                <input type="number" id="artnetUniv" min="0" max="15" value="0" style="width:52px">
+              </label>
+              <button type="button" class="btn-primary btn-sm" id="artnetToggleBtn" data-i18n="dmx.artnet_on">Art-Net an</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title" data-i18n="dmx.sacn_title">sACN / E1.31 UDP</h2>
+              <span style="font-size:12px;color:var(--text-dim)" id="sacnCount">Frames: 0</span>
+            </div>
+            <div class="row-inline">
+              <input type="text" id="sacnHost" value="" data-i18n-placeholder="dmx.sacn_host_ph" placeholder="Leer = Multicast (239.255.0.x)" style="flex:1" aria-label="sACN Ziel-IP (leer = Multicast)">
+              <label style="font-size:12px">Univ
+                <input type="number" id="sacnUniv" min="1" max="63999" value="1" style="width:60px">
+              </label>
+              <button type="button" class="btn-primary btn-sm" id="sacnToggleBtn" data-i18n="dmx.sacn_on">sACN an</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title" data-i18n="dmx.live_monitor_title">DMX Live-Monitor &amp; Rig-Patch</h2>
+            <button type="button" class="btn-primary btn-sm" id="openEditorFromDmxBtn" data-i18n="dmx.open_editor_btn">Im Editor bearbeiten →</button>
+          </div>
+          <div class="collision-banner" id="dmxCollisionBannerLive" hidden></div>
+          <div class="dmx-mini-bars" id="dmxMiniBars" title="Live DMX Kanäle 1–32" style="margin-bottom:10px"></div>
+          <div class="dmx-summary-list" id="dmxLiveSummary"></div>
+        </div>
+      </div>
+
+      <!-- SETUP TAB 2: Audio & Beat Detection -->
+      <div class="setup-tab-pane" id="setuptab-audio">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="setup.audio_title">Audio-Quelle (steuert Lichtshow + Visuals)</h2>
           </div>
-          <div class="audio-strip">
+          <div class="audio-strip" style="margin-bottom:14px">
             <button type="button" class="btn-primary btn-sm" id="btnSystemAudio" data-i18n="setup.system_audio">System- / DJ-Audio aufnehmen</button>
-            <select id="audioDeviceSelect" style="flex:1;min-width:170px" aria-label="Audio-Eingangsgerät">
+            <select id="audioDeviceSelect" style="flex:1;min-width:190px" aria-label="Audio-Eingangsgerät">
               <option value="">Audio-Eingang / Line-In wählen...</option>
             </select>
             <button type="button" class="btn-sm" id="btnMicAudio" data-i18n="setup.start_input">Eingang starten</button>
             <button type="button" class="btn-sm btn-active" id="btnDemoAudio">Demo 128 BPM</button>
             <button type="button" class="btn-sm" id="btnDemoFast">Demo 142 BPM</button>
           </div>
+          <label class="slider-row">
+            <span data-i18n="setup.sensitivity">Beat-Empfindlichkeit</span>
+            <input type="range" id="slSens" min="0" max="100" value="55">
+            <output id="outSens">55%</output>
+          </label>
         </div>
+      </div>
 
+      <!-- SETUP TAB 3: Stage, Rig Presets, Logo & Backup -->
+      <div class="setup-tab-pane" id="setuptab-stage">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="setup.rig_title">Bühnen-Preset &amp; Rig</h2>
@@ -541,28 +890,23 @@
               <button type="button" class="btn-primary btn-sm" id="openEditorFromSetupBtn" data-i18n="setup.open_editor">Im Editor öffnen →</button>
             </div>
           </div>
-          <div class="row-inline" style="margin-bottom:10px">
+          <div class="row-inline" style="margin-bottom:12px">
             <select id="rigPresetSelect" style="flex:1" aria-label="Bühnen-Preset">
+              <option value="concert_wolfmix">Konzert-Setup (Wolfmix Patch)</option>
               <option value="mobile_dj">Mobile DJ-Rig (4× Wash MH + KLS + Blinder)</option>
               <option value="festival">Festival-Mainstage (Voll-Rig)</option>
               <option value="club">Club-Setup</option>
-              <option value="warehouse">Warehouse Techno (LED-Bars & Strobos)</option>
-              <option value="laser">Beam & Lasershow</option>
-              <option value="underground">Underground (Sunstrips & Spiegelkugel)</option>
+              <option value="warehouse">Warehouse Techno (LED-Bars &amp; Strobos)</option>
+              <option value="laser">Beam &amp; Lasershow</option>
+              <option value="underground">Underground (Sunstrips &amp; Spiegelkugel)</option>
               <option value="minimal">Kompakt-Setup (Minimal)</option>
             </select>
           </div>
-
-          <div style="display:flex;flex-direction:column;gap:9px">
+          <div style="display:flex;flex-direction:column;gap:10px">
             <label class="slider-row">
               <span data-i18n="setup.haze">Nebel / Haze</span>
               <input type="range" id="slHaze" min="0" max="100" value="65">
               <output id="outHaze">65%</output>
-            </label>
-            <label class="slider-row">
-              <span data-i18n="setup.sensitivity">Beat-Empfindlichkeit</span>
-              <input type="range" id="slSens" min="0" max="100" value="55">
-              <output id="outSens">55%</output>
             </label>
             <label class="slider-row">
               <span data-i18n="setup.reflect">Bodenreflexion</span>
@@ -574,7 +918,7 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title" data-i18n="setup.stage_elements">Bühnenelemente, DJ-Logo &amp; Cam</h2>
+            <h2 class="card-title" data-i18n="setup.stage_elements">Bühnenelemente, DJ-Logo &amp; Projekt</h2>
           </div>
           <div class="toggle-grid" style="margin-bottom:12px">
             <label class="toggle-item"><input type="checkbox" id="chkLedwall" checked><span data-i18n="setup.ledwall">LED-Wand</span></label>
@@ -598,8 +942,8 @@
         </div>
       </div>
 
-      <!-- TAB 3: Wolfmix (USB / MIDI) -->
-      <div class="tab-pane" id="tab-wolfmix">
+      <!-- SETUP TAB 4: Wolfmix Bridge (OS2L & MIDI) -->
+      <div class="setup-tab-pane" id="setuptab-wolfmix">
         <div class="card">
           <div class="card-header">
             <h2 class="card-title" data-i18n="wolfmix.os2l_title">1. Wolfmix USB-B (WTOOLS / OS2L — MK1 &amp; MK2)</h2>
@@ -608,18 +952,10 @@
             <span class="status-dot" id="os2lDot"></span>
             <span id="os2lStatus">Ausgeschaltet</span>
           </div>
-          <div class="row-inline" style="margin-bottom:8px">
-            <input type="text" id="os2lHost" value="127.0.0.1" style="width:120px" aria-label="OS2L Host">
-            <input type="number" id="os2lPort" value="5000" style="width:82px" aria-label="OS2L Port">
+          <div class="row-inline">
+            <input type="text" id="os2lHost" value="127.0.0.1" style="width:140px" aria-label="OS2L Host">
+            <input type="number" id="os2lPort" value="5000" style="width:86px" aria-label="OS2L Port">
             <button type="button" class="btn-primary btn-sm" id="os2lToggleBtn" data-i18n="wolfmix.os2l_connect">OS2L verbinden</button>
-          </div>
-          <div class="hint-box">
-            <strong>Sofort ohne Zusatz-Adapter (MK1 &amp; MK2):</strong>
-            <ol>
-              <li>Wolfmix per USB-B an Laptop anstecken &amp; <strong>WTOOLS</strong> öffnen.</li>
-              <li>In WTOOLS unter <strong>Live → OS2L</strong> aktivieren (Port 5000).</li>
-              <li>Am Wolfmix bei Color/Move/Beam-FX <strong>BPM-Sync</strong> einschalten → Wolfmix folgt exakt deinem Beat!</li>
-            </ol>
           </div>
         </div>
 
@@ -632,7 +968,7 @@
             <span class="status-dot" id="midiDot"></span>
             <span id="midiStatus">Suche MIDI-Ports...</span>
           </div>
-          <div class="row-inline" style="margin-bottom:8px">
+          <div class="row-inline" style="margin-bottom:10px">
             <select id="midiPortSelect" style="flex:1" aria-label="MIDI Ausgang">
               <option value="">Kein MIDI-Interface gefunden</option>
             </select>
@@ -641,7 +977,7 @@
             </label>
             <button type="button" class="btn-primary btn-sm" id="midiEnableBtn" data-i18n="wolfmix.midi_on">MIDI an</button>
           </div>
-          <div class="toggle-grid" style="margin-bottom:10px">
+          <div class="toggle-grid" style="margin-bottom:12px">
             <label class="toggle-item"><input type="checkbox" id="chkMidiClock" checked><span data-i18n="wolfmix.midi_clock">MIDI Clock (BPM)</span></label>
             <label class="toggle-item"><input type="checkbox" id="chkMidiPresets" checked><span data-i18n="wolfmix.midi_presets">Auto-Presets (Drop/Build)</span></label>
             <label class="toggle-item"><input type="checkbox" id="chkMidiDimmers" checked><span data-i18n="wolfmix.midi_dimmers">Gruppen-Dimmer (CC)</span></label>
@@ -653,69 +989,7 @@
           <div class="midi-table" id="midiCcTable"></div>
         </div>
       </div>
-
-      <!-- TAB 4: Hardware DMX Outputs (USB-DMX, Art-Net, sACN) + Quick Patch Summary -->
-      <div class="tab-pane" id="tab-dmx">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title" data-i18n="dmx.usb_title">Direktes USB-DMX Interface (FTDI / Enttec)</h2>
-            <button type="button" class="btn-sm" id="scanComBtn" data-i18n="dmx.scan_ports">Ports suchen</button>
-          </div>
-          <div class="status-line" style="margin-bottom:8px">
-            <span class="status-dot" id="usbDmxDot"></span>
-            <span id="usbDmxStatus">Bereit</span>
-          </div>
-          <div class="row-inline">
-            <select id="comPortSelect" style="width:130px" aria-label="Serial / COM Port">
-              <option value="">Port...</option>
-            </select>
-            <select id="dmxProtoSelect" style="flex:1" aria-label="DMX Protokoll">
-              <option value="open_dmx">Enttec Open DMX / FTDI RS485</option>
-              <option value="enttec_pro">Enttec DMX USB Pro</option>
-            </select>
-            <button type="button" class="btn-primary btn-sm" id="usbDmxToggleBtn" data-i18n="dmx.connect">Verbinden</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title" data-i18n="dmx.artnet_title">Art-Net UDP (DMX über Netzwerk / Node)</h2>
-            <span style="font-size:12px;color:var(--text-dim)" id="artnetCount">Frames: 0</span>
-          </div>
-          <div class="row-inline">
-            <input type="text" id="artnetHost" value="255.255.255.255" style="flex:1" aria-label="Art-Net Ziel-IP">
-            <label style="font-size:12px">Univ
-              <input type="number" id="artnetUniv" min="0" max="15" value="0" style="width:52px">
-            </label>
-            <button type="button" class="btn-primary btn-sm" id="artnetToggleBtn" data-i18n="dmx.artnet_on">Art-Net an</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title" data-i18n="dmx.sacn_title">sACN / E1.31 UDP (Multicast oder Unicast)</h2>
-            <span style="font-size:12px;color:var(--text-dim)" id="sacnCount">Frames: 0</span>
-          </div>
-          <div class="row-inline">
-            <input type="text" id="sacnHost" value="" data-i18n-placeholder="dmx.sacn_host_ph" placeholder="Leer = Multicast (239.255.0.x)" style="flex:1" aria-label="sACN Ziel-IP (leer = Multicast)">
-            <label style="font-size:12px">Univ
-              <input type="number" id="sacnUniv" min="1" max="63999" value="1" style="width:60px">
-            </label>
-            <button type="button" class="btn-primary btn-sm" id="sacnToggleBtn" data-i18n="dmx.sacn_on">sACN an</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title" data-i18n="dmx.live_monitor_title">DMX Live-Monitor &amp; Rig-Patch</h2>
-            <button type="button" class="btn-primary btn-sm" id="openEditorFromDmxBtn" data-i18n="dmx.open_editor_btn">Im Editor bearbeiten →</button>
-          </div>
-          <div class="collision-banner" id="dmxCollisionBannerLive" hidden></div>
-          <div class="dmx-mini-bars" id="dmxMiniBars" title="Live DMX Kanäle 1–32" style="margin-bottom:10px"></div>
-          <div class="dmx-summary-list" id="dmxLiveSummary"></div>
-        </div>
-      </div>
-    </aside>
+    </section>
   </main>
 
   <!-- Native Handy / WLAN Access Modal Dialog -->

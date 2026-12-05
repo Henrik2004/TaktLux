@@ -141,6 +141,7 @@ function defaultConfig() {
     savedRigs: {},
     customProfiles: {},
     liveCues: null,
+    concertScenes: null,
     logoUrl: '',
   };
 }
@@ -1299,6 +1300,7 @@ const server = http.createServer(async (req, res) => {
       savedRigs: appConfig.savedRigs,
       customProfiles: appConfig.customProfiles,
       liveCues: appConfig.liveCues,
+      concertScenes: appConfig.concertScenes,
       midi: appConfig.midi,
       os2l: appConfig.os2l,
       artnet: appConfig.artnet,
@@ -1321,6 +1323,7 @@ const server = http.createServer(async (req, res) => {
       if (body.savedRigs && typeof body.savedRigs === 'object') appConfig.savedRigs = { ...appConfig.savedRigs, ...body.savedRigs };
       if (body.customProfiles && typeof body.customProfiles === 'object') appConfig.customProfiles = { ...appConfig.customProfiles, ...body.customProfiles };
       if (Array.isArray(body.liveCues)) appConfig.liveCues = body.liveCues;
+      if (Array.isArray(body.concertScenes)) appConfig.concertScenes = body.concertScenes;
       if (body.midi) appConfig.midi = { ...appConfig.midi, ...body.midi };
       if (body.os2l) appConfig.os2l = { ...appConfig.os2l, ...body.os2l };
       if (body.artnet) appConfig.artnet = { ...appConfig.artnet, ...body.artnet };

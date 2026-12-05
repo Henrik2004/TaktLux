@@ -14,15 +14,27 @@ export const CHANNEL_ROLES = [
   { id: 'w',             label: 'Weiß (White)' },
   { id: 'amber',         label: 'Amber / Warmweiß' },
   { id: 'uv',            label: 'UV' },
+  { id: 'cyan',          label: 'Cyan (CMY)' },
+  { id: 'magenta',       label: 'Magenta (CMY)' },
+  { id: 'yellow',        label: 'Yellow / Gelb (CMY)' },
+  { id: 'cto',           label: 'CTO (Warm-Korrektur)' },
   { id: 'pan',           label: 'Pan (Horizontal)' },
   { id: 'pan_fine',      label: 'Pan Fine (16-bit)' },
   { id: 'tilt',          label: 'Tilt (Vertikal)' },
   { id: 'tilt_fine',     label: 'Tilt Fine (16-bit)' },
   { id: 'speed',         label: 'Pan/Tilt Speed' },
   { id: 'zoom',          label: 'Zoom (Beam ↔ Wash)' },
+  { id: 'focus',         label: 'Focus' },
+  { id: 'frost',         label: 'Frost-Filter' },
+  { id: 'iris',          label: 'Iris' },
   { id: 'strobe',        label: 'Shutter / Strobe' },
+  { id: 'shutter',       label: 'Shutter (Offen / Strobe)' },
   { id: 'color_wheel',   label: 'Color Wheel / Farbrad' },
   { id: 'gobo',          label: 'Gobo' },
+  { id: 'gobo_rot',      label: 'Gobo-Rotation' },
+  { id: 'prism',         label: 'Prisma (Ein/Aus)' },
+  { id: 'prism_rot',     label: 'Prisma-Rotation' },
+  { id: 'control',       label: 'Steuerung / Lamp / Reset' },
   { id: 'halogen_dim',   label: 'Halogen Blinder (Pre-Heat + Cap)' },
   { id: 'halogen_dim_2', label: 'Halogen Blinder Ch 2 (R / Pre-Heat)' },
   { id: 'seg_r',         label: 'Segment Rot (KLS / Bar / Ring)' },
@@ -111,6 +123,7 @@ export function normalizeFixtureInstance(raw, idx = 0, profileMap = {}) {
     universe: Math.max(0, Math.min(15, Number(raw?.universe) || 0)),
     addr: Math.max(1, Math.min(512, Number(raw?.addr) || 1)),
     group: raw?.group || GROUP_BY_VISUAL[t] || 'wash',
+    deskGroup: raw?.deskGroup || '',
     colorRole: raw?.colorRole || raw?.role || 'auto',
     invertPan: Boolean(raw?.invertPan),
     invertTilt: Boolean(raw?.invertTilt),
@@ -188,6 +201,12 @@ function mapOflCapability(cap, chName = '') {
   if (type === 'Intensity') return { role: 'dimmer' };
   if (type === 'PanTiltSpeed') return { role: 'speed' };
   if (type === 'Zoom') return { role: 'zoom' };
+  if (type === 'Focus') return { role: 'focus' };
+  if (type === 'Frost') return { role: 'frost' };
+  if (type === 'Iris') return { role: 'iris' };
+  if (type === 'Prism') return { role: 'prism' };
+  if (type === 'PrismRotation') return { role: 'prism_rot' };
+  if (type === 'ColorTemperature') return { role: 'cto' };
   if (type === 'ShutterStrobe') {
     const eff = String(cap?.shutterEffect || '').toLowerCase();
     // Do not misclassify Program/Color/Laser channels whose 0..9 blackout slot is ShutterStrobe(Closed)
@@ -217,6 +236,9 @@ function mapOflCapability(cap, chName = '') {
     if (c === 'white' || c === 'cold white') return { role: 'w' };
     if (c === 'amber' || c === 'warm white') return { role: 'amber' };
     if (c === 'uv') return { role: 'uv' };
+    if (c === 'cyan') return { role: 'cyan' };
+    if (c === 'magenta') return { role: 'magenta' };
+    if (c === 'yellow') return { role: 'yellow' };
   }
 
   // Fallback heuristics on channel name

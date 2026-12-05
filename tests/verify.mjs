@@ -576,6 +576,72 @@ await test('DmxUniverseEngine drives Showtec Dominator 9ch across Standby, Show,
   assert.equal(locCh[8], 64, 'Locate CH9 Laser rotating');
 });
 
+await test('ConcertShowDesk + Wolfmix Concert Rig (4x UP-B200M, 2x DMH300 CMY, Co6, 6x Dimmer)', async () => {
+  const showEngMod = await import(pathToFileURL(path.join(ROOT, 'public/js/show-engine.js')).href);
+  const deskMod = await import(pathToFileURL(path.join(ROOT, 'public/js/show-desk.js')).href);
+  const profiles = loadBuiltinProfiles();
+  const rig = showEngMod.buildPresetRig('concert_wolfmix');
+
+  assert.equal(rig.length, 13, 'Wolfmix concert rig must have 13 fixtures');
+  assert.deepEqual(rig.map(f => f.addr), [1, 19, 37, 55, 73, 94, 129, 115, 116, 117, 118, 119, 120]);
+  assert.equal(fixLib.detectDmxCollisions(rig, profiles).length, 0, 'Wolfmix concert patch must have zero DMX collisions');
+
+  const desk = new deskMod.ConcertShowDesk();
+  const dmx = new hwBridges.DmxUniverseEngine();
+  desk.syncFixtures(rig);
+
+  // 1. Standby -> all zeros
+  let frame = desk.step(0.02, rig, profiles);
+  let u = dmx.compute(frame, rig, profiles);
+  assert.equal(u.reduce((a, b) => a + b, 0), 0, 'ConcertShowDesk Standby must zero all 512 DMX channels');
+
+  // 2. Active DMX Live: drive each group independently
+  desk.dmxLive = true;
+  desk.selectGroup(rig, 'A');
+  desk.applyToSelected(rig, { dimmer: 1.0, col: [1, 0, 0], pan: 0.5, tilt: 0.5 });
+  desk.selectGroup(rig, 'B');
+  desk.applyToSelected(rig, { dimmer: 0.8, col: [0, 0, 1], zoom: 100 });
+  desk.selectGroup(rig, 'C');
+  desk.applyToSelected(rig, { dimmer: 1.0, col: [0, 1, 0], white: 0 });
+  desk.getFixtureState('dim_1').dimmer = 0.5;
+  desk.getFixtureState('dim_6').dimmer = 1.0;
+
+  // Raw DMX override on UP-B200M #1 CH15 (Control/Lamp) = 200
+  desk.setRawOverride('b200_1', 14, 200);
+
+  frame = desk.step(0.02, rig, profiles);
+  u = dmx.compute(frame, rig, profiles);
+
+  // UP-B200M #1 (addr 1 -> idx 0..17): Dimmer idx 5 = 255, Shutter Open idx 6 = 255, Color Wheel idx 7 = 10 (Red), Raw Override idx 14 = 200
+  assert.equal(u[5], 255, 'UP-B200M #1 Dimmer CH6 must be 255');
+  assert.equal(u[6], 255, 'UP-B200M #1 Shutter CH7 must be Open (255)');
+  assert.equal(u[7], 10, 'UP-B200M #1 Color Wheel CH8 must map Red');
+  assert.equal(u[14], 200, 'UP-B200M #1 Raw Override CH15 must be 200');
+
+  // DMH 300 #1 (addr 73 -> idx 72..92): Dimmer idx 77 ~ 204, Shutter Open idx 78 = 255, Color Wheel idx 79 = 0 (Open), CMY Blue -> C=255, M=255, Y=0
+  assert.ok(Math.abs(u[77] - 204) <= 2, `DMH 300 #1 Dimmer CH6 expected ~204, got ${u[77]}`);
+  assert.equal(u[78], 255, 'DMH 300 #1 Shutter CH7 must be Open (255)');
+  assert.equal(u[79], 0, 'DMH 300 #1 Color Wheel must stay Open (0) during CMY mix');
+  assert.deepEqual([u[80], u[81], u[82]], [255, 255, 0], 'DMH 300 #1 CMY for pure Blue must be [255, 255, 0]');
+
+  // Ignition Co6 Flood (addr 129 -> idx 128..133): Dim=255, Strobe=0, R=0, G=255, B=0, W=0
+  assert.deepEqual(Array.from(u.slice(128, 134)), [255, 0, 0, 255, 0, 0], 'Ignition Co6 6ch must output Green at 100%');
+
+  // 6x Dimmer Pack (addr 115..120 -> idx 114..119)
+  assert.ok(Math.abs(u[114] - 128) <= 2, `Dimmer 1 (Ch 115) expected ~128, got ${u[114]}`);
+  assert.equal(u[119], 255, 'Dimmer 6 (Ch 120) must be 255');
+
+  // 3. Blackout closes mechanical shutters & zeroes dimmers
+  desk.blackout = true;
+  frame = desk.step(0.02, rig, profiles);
+  u = dmx.compute(frame, rig, profiles);
+  assert.equal(u[5], 0, 'Blackout UP-B200M Dimmer = 0');
+  assert.equal(u[6], 0, 'Blackout UP-B200M Shutter Closed = 0');
+  assert.equal(u[78], 0, 'Blackout DMH 300 Shutter Closed = 0');
+  assert.equal(u[128], 0, 'Blackout Co6 Dimmer = 0');
+  assert.equal(u[119], 0, 'Blackout Dimmer 6 = 0');
+});
+
 await test('DmxUniverseEngine setTestPose drives Pan/Tilt directly to Min/Mid/Max limits', () => {
   const engine = new hwBridges.DmxUniverseEngine();
   const profiles = loadBuiltinProfiles();

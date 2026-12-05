@@ -1,0 +1,118 @@
+[
+  {
+    "id": "up_b200m_5r_18ch",
+    "manufacturer": "UPlight",
+    "name": "UP-B200M 5R Beam (18ch)",
+    "category": "head",
+    "visualType": 0,
+    "channels": [
+      { "role": "pan" },
+      { "role": "pan_fine" },
+      { "role": "tilt" },
+      { "role": "tilt_fine" },
+      { "role": "speed" },
+      { "role": "dimmer" },
+      { "role": "shutter", "value": 255 },
+      { "role": "color_wheel" },
+      { "role": "gobo" },
+      { "role": "prism" },
+      { "role": "prism_rot" },
+      { "role": "focus" },
+      { "role": "frost" },
+      { "role": "fixed", "value": 0 },
+      { "role": "control" },
+      { "role": "zoom" },
+      { "role": "fixed", "value": 0 },
+      { "role": "fixed", "value": 0 }
+    ]
+  },
+  {
+    "id": "futurelight_dmh300_21ch",
+    "manufacturer": "Futurelight",
+    "name": "DMH-300 CMY Spot/Wash (21ch)",
+    "category": "head",
+    "visualType": 9,
+    "channels": [
+      { "role": "pan" },
+      { "role": "pan_fine" },
+      { "role": "tilt" },
+      { "role": "tilt_fine" },
+      { "role": "speed" },
+      { "role": "dimmer" },
+      { "role": "shutter", "value": 255 },
+      { "role": "color_wheel" },
+      { "role": "cyan" },
+      { "role": "magenta" },
+      { "role": "yellow" },
+      { "role": "cto" },
+      { "role": "gobo" },
+      { "role": "fixed", "value": 0 },
+      { "role": "gobo_rot" },
+      { "role": "prism" },
+      { "role": "focus" },
+      { "role": "zoom" },
+      { "role": "frost" },
+      { "role": "iris", "value": 255 },
+      { "role": "control" }
+    ]
+  },
+  {
+    "id": "ignition_co6_6ch",
+    "manufacturer": "Ignition",
+    "name": "Co6 LED Flood IP65 (6ch: Dim, Strobe, RGBW)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" }
+    ]
+  },
+  {
+    "id": "ignition_co6_4ch",
+    "manufacturer": "Ignition",
+    "name": "Co6 LED Flood IP65 (4ch: R, G, B, W)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" }
+    ]
+  },
+  {
+    "id": "ignition_co6_12ch",
+    "manufacturer": "Ignition",
+    "name": "Co6 LED Flood IP65 (12ch: 3-Row RGBW)",
+    "category": "bars",
+    "visualType": 4,
+    "channels": [
+      { "role": "seg_r", "segment": 0 },
+      { "role": "seg_g", "segment": 0 },
+      { "role": "seg_b", "segment": 0 },
+      { "role": "seg_w", "segment": 0 },
+      { "role": "seg_r", "segment": 1 },
+      { "role": "seg_g", "segment": 1 },
+      { "role": "seg_b", "segment": 1 },
+      { "role": "seg_w", "segment": 1 },
+      { "role": "seg_r", "segment": 2 },
+      { "role": "seg_g", "segment": 2 },
+      { "role": "seg_b", "segment": 2 },
+      { "role": "seg_w", "segment": 2 }
+    ]
+  },
+  {
+    "id": "dimmer_1ch",
+    "manufacturer": "Generic",
+    "name": "Single Channel Dimmer (1ch)",
+    "category": "strobe",
+    "visualType": 8,
+    "channels": [
+      { "role": "dimmer" }
+    ]
+  }
+]

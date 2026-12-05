@@ -248,8 +248,10 @@ export class DmxUniverseEngine {
 
       // Determine if this fixture has a dedicated dimmer channel or is RGB-direct (e.g. 3ch PAR)
       const hasDimmerCh = profile.channels.some(c => c.role === 'dimmer' || c.role === 'halogen_dim' || c.role === 'halogen_dim_2');
+      const hasColorMix = profile.channels.some(c => c.role === 'r' || c.role === 'g' || c.role === 'b' || c.role === 'cyan' || c.role === 'magenta' || c.role === 'yellow' || c.role === 'seg_r');
       const isHalogenOnly = profile.channels.every(c => c.role === 'halogen_dim' || c.role === 'halogen_dim_2' || c.role === 'fixed');
       const isFogOnly = profile.channels.every(c => c.role === 'fog' || c.role === 'fixed');
+      const isManualDesk = Boolean(st?.manualDesk);
       let maxSeg = -1;
       let hasPanTilt = false;
       for (let k = 0; k < profile.channels.length; k++) {
@@ -313,16 +315,25 @@ export class DmxUniverseEngine {
       const minRgb = Math.min(col[0], col[1], col[2]);
       const maxRgb = Math.max(col[0], col[1], col[2], 0.001);
       const sat = (maxRgb - minRgb) / maxRgb;
-      const whiteMix = sat < 0.20 ? minRgb * (1 - sat / 0.20) : 0;
+      const whiteMix = Number.isFinite(st?.white) ? clamp(st.white, 0, 1) : (sat < 0.20 ? minRgb * (1 - sat / 0.20) : 0);
       const wByte = isLoc
         ? 255
         : isStrobing
           ? (strobeWhite ? clampByte((frame.master ?? 1) * lim * 255) : 0)
           : clampByte(whiteMix * rgbScale * 255);
+      // Subtractive CMY color mixing (e.g. Futurelight DMH-300 CMY): 0 = full light, 255 = full filter
+      const cyanByte = (isLoc || strobeWhite) ? 0 : clampByte((1 - clamp(col[0], 0, 1)) * 255);
+      const magentaByte = (isLoc || strobeWhite) ? 0 : clampByte((1 - clamp(col[1], 0, 1)) * 255);
+      const yellowByte = (isLoc || strobeWhite) ? 0 : clampByte((1 - clamp(col[2], 0, 1)) * 255);
+      const ctoByte = (isLoc || strobeWhite) ? 0 : clampByte(Number.isFinite(st?.cto) ? st.cto : 0);
       const amberByte = clampByte(((col[0] * 0.75 + col[1] * 0.25) * rgbScale * 255) + ((frame.blinder || 0) * 140));
       const uvByte = clampByte((col[2] > 0.5 && col[0] > 0.3 ? col[2] * rgbScale * 220 : 0));
       const isBlackout = !isLoc && !isPose && ((frame.black || 0) > 0.8 || (!isStrobing && dim <= 0.001));
-      const strobeByte = (isLoc || (frame.black || 0) > 0.8) ? 0 : ((frame.strobeVal || 0) > 0.15 ? Math.min(254, clampByte(120 + frame.strobeVal * 134)) : 0);
+      const fxStrobeNorm = Number.isFinite(st?.strobe) ? clamp(st.strobe, 0, 1) : 0;
+      const effStrobe = Math.max(fxStrobeNorm, (frame.strobeVal || 0));
+      const strobeByte = (isLoc || (frame.black || 0) > 0.8)
+        ? 0
+        : (effStrobe > 0.05 ? Math.min(254, clampByte(100 + effStrobe * 154)) : 0);
 
       // Halogen tungsten curve (6% pre-heat + 85% max safety cap)
       const halPreheat = (frame.black || 0) > 0.8 ? 0 : 15;
@@ -341,6 +352,12 @@ export class DmxUniverseEngine {
         const ch = profile.channels[chIdx];
         let val = 0;
 
+        // Direct per-channel raw DMX override from Concert Show Desk (disabled on Blackout/Standby)
+        if (!isLoc && (frame.black || 0) <= 0.8 && st?.rawOverrides && Number.isFinite(st.rawOverrides[chIdx])) {
+          this.universe[dmxIdx] = clampByte(st.rawOverrides[chIdx]);
+          continue;
+        }
+
         switch (ch.role) {
           case 'dimmer':        val = (dim16 >> 8) & 255; break;
           case 'dimmer_fine':   val = dim16 & 255; break;
@@ -350,14 +367,19 @@ export class DmxUniverseEngine {
           case 'w':             val = wByte; break;
           case 'amber':         val = amberByte; break;
           case 'uv':            val = uvByte; break;
+          case 'cyan':          val = cyanByte; break;
+          case 'magenta':       val = magentaByte; break;
+          case 'yellow':        val = yellowByte; break;
+          case 'cto':           val = ctoByte; break;
           case 'pan':           val = (pan16 >> 8) & 255; break;
           case 'pan_fine':      val = pan16 & 255; break;
           case 'tilt':          val = (tilt16 >> 8) & 255; break;
           case 'tilt_fine':     val = tilt16 & 255; break;
           // 0 = fastest hardware tracking (software smoothly interpolates Pan/Tilt at 40 Hz -> zero Freeze lag!)
-          case 'speed':         val = 0; break;
+          case 'speed':         val = Number.isFinite(st?.speed) ? clampByte(st.speed) : 0; break;
           case 'zoom': {
             if (isLoc || isPose) val = 128;
+            else if (Number.isFinite(st?.zoom)) val = clampByte(st.zoom);
             else if (Number.isFinite(frame.zoomOverride)) val = clampByte(frame.zoomOverride * 255);
             else {
               // Dynamic zoom: wide wash in chill/breaks, tighter punchy beam on drops/high energy
@@ -368,10 +390,38 @@ export class DmxUniverseEngine {
             }
             break;
           }
+          case 'focus':         val = Number.isFinite(st?.focus) ? clampByte(st.focus) : 128; break;
+          case 'frost':         val = Number.isFinite(st?.frost) ? clampByte(st.frost) : 0; break;
+          case 'iris':          val = Number.isFinite(st?.iris) ? clampByte(st.iris) : clampByte(ch.value ?? 255); break;
           case 'strobe':        val = strobeByte; break;
+          case 'shutter': {
+            // Discharge / Mechanical shutter (e.g. UP-B200M 5R, DMH-300): 0 = Closed, 255 = Open, 100..239 = Strobe
+            const openVal = clampByte(ch.value ?? 255);
+            if (!isLoc && ((frame.black || 0) > 0.8 || st?.shutterClosed)) val = 0;
+            else if (!isLoc && effStrobe > 0.05) val = clampByte(100 + effStrobe * 139);
+            else val = openVal;
+            break;
+          }
           case 'color_wheel': {
-            if (hasDimmerCh) {
-              val = isLoc ? 0 : clampByte(((frame.song || 1) % 7) * 35);
+            if (Number.isFinite(st?.colorWheel)) {
+              val = isBlackout && !hasDimmerCh ? 0 : clampByte(st.colorWheel);
+            } else if (hasDimmerCh) {
+              if (isLoc || (isManualDesk && hasColorMix)) {
+                val = 0; // Keep dichroic wheel Open when CMY/RGB mixes colors or during Locate
+              } else if (isManualDesk && !hasColorMix) {
+                // Dichroic beam wheel (e.g. UP-B200M 5R): map RGB swatch to standard wheel slot
+                if (sat < 0.22) val = 0; // Open White
+                else if (col[0] > 0.7 && col[1] < 0.3 && col[2] < 0.3) val = 10; // Red
+                else if (col[0] > 0.7 && col[1] >= 0.3 && col[1] < 0.7 && col[2] < 0.3) val = 20; // Orange/Amber
+                else if (col[0] > 0.7 && col[1] >= 0.7 && col[2] < 0.3) val = 48; // Yellow
+                else if (col[1] > 0.6 && col[0] < 0.35 && col[2] < 0.35) val = 38; // Green
+                else if (col[1] > 0.6 && col[2] > 0.6 && col[0] < 0.35) val = 28; // Cyan / Light Blue
+                else if (col[2] > 0.6 && col[0] < 0.35 && col[1] < 0.35) val = 68; // Deep Blue
+                else if (col[0] > 0.5 && col[2] > 0.5 && col[1] < 0.35) val = 58; // Magenta / Pink
+                else val = 0;
+              } else {
+                val = clampByte(((frame.song || 1) % 7) * 35);
+              }
             } else if (isBlackout) {
               val = 0;
             } else if (isLoc) {
@@ -393,7 +443,11 @@ export class DmxUniverseEngine {
             }
             break;
           }
-          case 'gobo':          val = clampByte(((frame.look || 0) % 6) * 40); break;
+          case 'gobo':          val = Number.isFinite(st?.gobo) ? clampByte(st.gobo) : (isManualDesk ? 0 : clampByte(((frame.look || 0) % 6) * 40)); break;
+          case 'gobo_rot':      val = Number.isFinite(st?.goboRot) ? clampByte(st.goboRot) : 0; break;
+          case 'prism':         val = Number.isFinite(st?.prism) ? clampByte(st.prism) : 0; break;
+          case 'prism_rot':     val = Number.isFinite(st?.prismRot) ? clampByte(st.prismRot) : 0; break;
+          case 'control':       val = Number.isFinite(st?.control) ? clampByte(st.control) : 0; break;
           case 'halogen_dim':   val = Math.max(halPreheat, clampByte(halMain * halSplitL)); break;
           case 'halogen_dim_2': val = Math.max(halPreheat, clampByte(halMain * halSplitR)); break;
           case 'laser_mode': {

@@ -7,6 +7,14 @@
 'use strict';
 
 import { ShowEngine, FX_TYPES, PALETTES, MOVE_PATTERNS, IDLE_MODES, IDLE_COLORS, buildPresetRig } from './show-engine.js';
+import {
+  ConcertShowDesk,
+  DESK_COLOR_SWATCHES,
+  DESK_POSITION_PRESETS,
+  DESK_MOVE_FX,
+  getFixtureDeskGroup,
+  hexToRgb01,
+} from './show-desk.js';
 import { StageRenderer, BACKDROP_PATTERNS } from './visual-renderer.js';
 import { WolfmixMidiController, DmxUniverseEngine } from './hardware-bridges.js';
 import { getLang, setLang, t, applyI18n } from './i18n.js';
@@ -30,6 +38,7 @@ import {
 } from './fixture-library.js';
 
 const engine = new ShowEngine();
+const showDesk = new ConcertShowDesk();
 const canvas = document.getElementById('previewCanvas');
 const renderer = new StageRenderer(canvas);
 const dmxEngine = new DmxUniverseEngine();
@@ -99,9 +108,46 @@ syncLanguageUI();
 // Primary Top-Level Navigation (LIVE | SHOW | EDITOR) & Editor Tabs
 // ---------------------------------------------------------------------------
 const workspaceEl = document.getElementById('workspace');
+const stageCardEl = document.getElementById('stageCard');
+const stageCollapseBtn = document.getElementById('stageCollapseBtn');
 const modeNavBtns = document.querySelectorAll('.mode-nav-btn');
+
+const stageCollapsedByMode = {
+  live: localStorage.getItem('taktlux_stage_collapsed_live') === '1',
+  show: localStorage.getItem('taktlux_stage_collapsed_show') !== '0', // default collapsed in SHOW for max console space
+};
+
+function syncStageCollapseUI() {
+  if (!stageCardEl || !stageCollapseBtn) return;
+  const collapsed = appMode !== 'editor' && Boolean(stageCollapsedByMode[appMode]);
+  stageCardEl.classList.toggle('collapsed', collapsed);
+  stageCollapseBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  stageCollapseBtn.textContent = collapsed ? t('stage.expand') : t('stage.collapse');
+}
+
+stageCollapseBtn?.addEventListener('click', () => {
+  if (appMode === 'editor') return;
+  stageCollapsedByMode[appMode] = !stageCollapsedByMode[appMode];
+  try {
+    localStorage.setItem(`taktlux_stage_collapsed_${appMode}`, stageCollapsedByMode[appMode] ? '1' : '0');
+  } catch (_) {}
+  syncStageCollapseUI();
+});
+syncStageCollapseUI();
 const edTabBtns = document.querySelectorAll('.ed-tab-btn');
 const edTabPanes = document.querySelectorAll('.ed-tab-pane');
+const setupTabBtns = document.querySelectorAll('.setup-tab-btn');
+const setupTabPanes = document.querySelectorAll('.setup-tab-pane');
+
+function setSetupTab(tab) {
+  const valid = (tab === 'audio' || tab === 'stage' || tab === 'wolfmix') ? tab : 'dmx';
+  setupTabBtns.forEach(b => b.setAttribute('aria-selected', b.dataset.setuptab === valid ? 'true' : 'false'));
+  setupTabPanes.forEach(p => p.classList.toggle('active', p.id === `setuptab-${valid}`));
+}
+
+setupTabBtns.forEach(btn => {
+  btn.addEventListener('click', () => setSetupTab(btn.dataset.setuptab));
+});
 
 function setEditorTab(tab) {
   editorTab = (tab === 'inspector' || tab === 'patch') ? tab : 'library';
@@ -113,8 +159,13 @@ edTabBtns.forEach(btn => {
   btn.addEventListener('click', () => setEditorTab(btn.dataset.edtab));
 });
 
+let lastControlMode = 'live';
+
 function setAppMode(nextMode) {
-  appMode = nextMode === 'editor' ? 'editor' : 'live';
+  appMode = (nextMode === 'editor' || nextMode === 'show' || nextMode === 'setup') ? nextMode : 'live';
+  if (appMode === 'live' || appMode === 'show') {
+    lastControlMode = appMode;
+  }
   workspaceEl.dataset.mode = appMode;
   document.body.dataset.mode = appMode;
   modeNavBtns.forEach(btn => {
@@ -126,12 +177,19 @@ function setAppMode(nextMode) {
   if (appMode !== 'editor') {
     dmxEngine.clearTestPose();
     renderer.dropPreview = null;
-  } else {
+  }
+  if (appMode === 'editor') {
     renderFixtureExplorer();
     renderUnifiedDmxList();
     renderFixtureInspector();
     updateEditorToolbarState();
+  } else if (appMode === 'show') {
+    showDesk.syncFixtures(engine.fixtures);
+    renderShowDeskAll();
+  } else if (appMode === 'setup') {
+    renderUnifiedDmxList();
   }
+  syncStageCollapseUI();
 }
 
 modeNavBtns.forEach(btn => {
@@ -387,7 +445,7 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
 // ---------------------------------------------------------------------------
 // Tabs
 // ---------------------------------------------------------------------------
-const tabBtns = document.querySelectorAll('.tab-btn');
+const tabBtns = document.querySelectorAll('.tab-btn[data-tab]');
 const tabPanes = document.querySelectorAll('.tab-pane');
 tabBtns.forEach(btn => {
   btn.addEventListener('click', () => {
@@ -1183,6 +1241,7 @@ function updateHwStatusUI(st) {
 // Unified Rig Persistence & Presets
 // ---------------------------------------------------------------------------
 const BUILTIN_PRESETS = [
+  ['concert_wolfmix', 'Konzert-Setup (Wolfmix: 4× UP-B200M, 2× DMH 300, Co6, 6× Dimmer)'],
   ['mobile_dj',   'Mobile DJ-Rig (4× Wash MH + KLS + Blinder)'],
   ['festival',    'Festival-Mainstage (Voll-Rig)'],
   ['club',        'Club-Setup'],
@@ -1388,6 +1447,9 @@ async function loadConfig() {
   renderMidiTables();
 
   renderLiveCues();
+  showDesk.loadScenes(appConfig.concertScenes);
+  showDesk.syncFixtures(engine.fixtures);
+  renderShowDeskAll();
   renderColorMixer();
   renderPalettes();
   renderUnifiedDmxList();
@@ -1401,8 +1463,11 @@ function formatChannelSummary(profile) {
   const chs = Array.isArray(profile?.channels) ? profile.channels : [];
   const short = {
     dimmer: 'Dim', dimmer_fine: 'DimF', r: 'R', g: 'G', b: 'B', w: 'W',
-    amber: 'Amb', uv: 'UV', pan: 'Pan', pan_fine: 'PanF', tilt: 'Tilt', tilt_fine: 'TiltF',
-    speed: 'Spd', zoom: 'Zoom', strobe: 'Strb', color_wheel: 'ColW', gobo: 'Gobo',
+    amber: 'Amb', uv: 'UV', cyan: 'C', magenta: 'M', yellow: 'Y', cto: 'CTO',
+    pan: 'Pan', pan_fine: 'PanF', tilt: 'Tilt', tilt_fine: 'TiltF',
+    speed: 'Spd', zoom: 'Zoom', focus: 'Foc', frost: 'Frst', iris: 'Iris',
+    strobe: 'Strb', shutter: 'Shut', color_wheel: 'ColW', gobo: 'Gobo', gobo_rot: 'GobR',
+    prism: 'Prsm', prism_rot: 'PrsR', control: 'Ctrl',
     halogen_dim: 'Hal1', halogen_dim_2: 'Hal2', seg_r: 'SegR', seg_g: 'SegG', seg_b: 'SegB', seg_w: 'SegW',
     laser_mode: 'LasM', laser_pattern: 'LasP', fx_speed: 'FxSpd', fx_rotation: 'FxRot', fx_program: 'FxPrg',
     fog: 'Fog', fixed: 'Fix',
@@ -3545,6 +3610,49 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (appMode === 'setup') {
+    return;
+  }
+
+  // Dedicated SHOW (Concert Lichtpult) keyboard shortcuts
+  if (appMode === 'show') {
+    if (e.repeat) return;
+    if (e.code === 'Space' || e.key === 'b' || e.key === 'B') {
+      e.preventDefault();
+      showDesk.blackout = !showDesk.blackout;
+      syncDeskActionButtons();
+      return;
+    }
+    if (e.key === 'f' || e.key === 'F') {
+      showDesk.holdBlinder = true;
+      syncDeskActionButtons();
+      return;
+    }
+    if (e.key === 's' || e.key === 'S') {
+      showDesk.holdStrobe = true;
+      syncDeskActionButtons();
+      return;
+    }
+    if (e.key === 'p' || e.key === 'P') {
+      showDesk.freeze = !showDesk.freeze;
+      syncDeskActionButtons();
+      return;
+    }
+    if (e.key === 't' || e.key === 'T') {
+      engine.tapBpm();
+      return;
+    }
+    if (e.key >= '1' && e.key <= '8') {
+      const sc = showDesk.scenes[Number(e.key) - 1];
+      if (sc) {
+        showDesk.recallScene(sc.id, engine.fixtures, showDesk.fadeTime);
+        renderShowDeskAll();
+        showToast(`Szene: ${sc.name} (${showDesk.fadeTime}s Fade)`);
+      }
+    }
+    return;
+  }
+
   if (e.repeat) return;
   if (e.code === 'Space') {
     e.preventDefault();
@@ -3570,9 +3678,722 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if (appMode === 'show') {
+    if (e.key === 's' || e.key === 'S') { showDesk.holdStrobe = false; syncDeskActionButtons(); }
+    else if (e.key === 'f' || e.key === 'F') { showDesk.holdBlinder = false; syncDeskActionButtons(); }
+    return;
+  }
   if (e.key === 's' || e.key === 'S') setHoldStrobe(false);
   else if (e.key === 'f' || e.key === 'F') setHoldBlinder(false);
 });
+
+// ---------------------------------------------------------------------------
+// SHOW Mode — Concert Lighting Desk (Lichtpult) UI Controller
+// ---------------------------------------------------------------------------
+let deskProgTab = 'color';
+
+function persistConcertScenes() {
+  if (!appConfig) return;
+  appConfig.concertScenes = showDesk.scenes;
+  fetch('/api/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ concertScenes: showDesk.scenes }),
+  }).catch(() => {});
+}
+
+function syncDeskActionButtons() {
+  const liveBtn = document.getElementById('deskDmxLiveBtn');
+  const blkBtn = document.getElementById('deskBlackoutBtn');
+  const bldBtn = document.getElementById('deskBlinderBtn');
+  const stbBtn = document.getElementById('deskStrobeBtn');
+  const frzBtn = document.getElementById('deskFreezeBtn');
+  const badge = document.getElementById('deskStatusBadge');
+  if (liveBtn) {
+    liveBtn.setAttribute('aria-pressed', showDesk.dmxLive ? 'true' : 'false');
+    liveBtn.classList.toggle('running', showDesk.dmxLive);
+    liveBtn.textContent = showDesk.dmxLive ? t('show.dmx_stop') : t('show.dmx_live');
+  }
+  if (blkBtn) {
+    blkBtn.setAttribute('aria-pressed', showDesk.blackout ? 'true' : 'false');
+    blkBtn.classList.toggle('btn-active', showDesk.blackout);
+  }
+  if (bldBtn) bldBtn.classList.toggle('btn-active', showDesk.holdBlinder);
+  if (stbBtn) stbBtn.classList.toggle('btn-active', showDesk.holdStrobe);
+  if (frzBtn) {
+    frzBtn.setAttribute('aria-pressed', showDesk.freeze ? 'true' : 'false');
+    frzBtn.classList.toggle('btn-active', showDesk.freeze);
+  }
+  if (badge) {
+    badge.textContent = !showDesk.dmxLive ? 'STANDBY'
+      : showDesk.blackout ? 'BLACKOUT'
+      : showDesk.holdStrobe ? 'STROBE'
+      : showDesk.holdBlinder ? 'BLINDER'
+      : showDesk.freeze ? 'FREEZE'
+      : 'DMX LIVE';
+  }
+}
+
+function renderDeskGroupFaders() {
+  const box = document.getElementById('deskGroupFaders');
+  const dimSec = document.getElementById('deskDimmerSection');
+  const dimBank = document.getElementById('deskDimmerBank');
+  const rigLbl = document.getElementById('deskActiveRigLabel');
+  if (!box) return;
+
+  if (rigLbl) {
+    const presetName = String(engine.settings.preset || '').replace(/^saved:/, '');
+    rigLbl.textContent = `${presetName || 'Rig'} · ${engine.fixtures.length} Lampen`;
+  }
+
+  const grpCounts = { A: 0, B: 0, C: 0, D: 0 };
+  const grpLabels = { A: 'Beams', B: 'Spots/DMH', C: 'Flood/Wash', D: 'Dimmer/FX' };
+  for (const fx of engine.fixtures) {
+    const g = getFixtureDeskGroup(fx);
+    if (grpCounts[g] !== undefined) grpCounts[g]++;
+  }
+
+  box.innerHTML = '';
+
+  // Grand Master Strip
+  const mStrip = document.createElement('div');
+  mStrip.className = 'desk-fader-strip master';
+  const mPct = Math.round(showDesk.grandMaster * 100);
+  mStrip.innerHTML = `
+    <div class="desk-fader-title">MASTER</div>
+    <div class="desk-fader-sub">Alle</div>
+    <input type="range" class="desk-fader-range" min="0" max="100" value="${mPct}" aria-label="Grand Master">
+    <div class="desk-fader-val">${mPct}%</div>
+  `;
+  const mRange = mStrip.querySelector('input');
+  const mVal = mStrip.querySelector('.desk-fader-val');
+  mRange.addEventListener('input', () => {
+    showDesk.grandMaster = Number(mRange.value) / 100;
+    mVal.textContent = `${mRange.value}%`;
+  });
+  box.appendChild(mStrip);
+
+  // Groups A, B, C, D Strips
+  for (const g of ['A', 'B', 'C', 'D']) {
+    const strip = document.createElement('div');
+    strip.className = 'desk-fader-strip' + (showDesk.groupMutes[g] ? ' muted' : '');
+    const pct = Math.round((showDesk.groupMasters[g] ?? 1) * 100);
+    strip.innerHTML = `
+      <div class="desk-fader-title">Gruppe ${g}</div>
+      <div class="desk-fader-sub">${grpLabels[g]} (${grpCounts[g]})</div>
+      <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="Gruppe ${g} Master">
+      <div class="desk-fader-val">${pct}%</div>
+      <div class="desk-fader-btns">
+        <button type="button" class="btn-sm ${showDesk.groupMutes[g] ? 'btn-danger-subtle' : ''}" data-act="mute" title="Gruppe stummschalten">M</button>
+        <button type="button" class="btn-sm" data-act="flash" title="Gedrückt halten = 100% Flash">F</button>
+        <button type="button" class="btn-sm" data-act="sel" title="Gruppe auswählen">Sel</button>
+      </div>
+    `;
+    const rng = strip.querySelector('input');
+    const valEl = strip.querySelector('.desk-fader-val');
+    rng.addEventListener('input', () => {
+      showDesk.groupMasters[g] = Number(rng.value) / 100;
+      valEl.textContent = `${rng.value}%`;
+    });
+    strip.querySelector('[data-act="mute"]').addEventListener('click', () => {
+      showDesk.groupMutes[g] = !showDesk.groupMutes[g];
+      renderDeskGroupFaders();
+    });
+    const flashBtn = strip.querySelector('[data-act="flash"]');
+    const setFlash = (on) => {
+      showDesk.groupFlash[g] = on;
+      flashBtn.classList.toggle('btn-active', on);
+    };
+    flashBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); setFlash(true); });
+    flashBtn.addEventListener('pointerup', () => setFlash(false));
+    flashBtn.addEventListener('pointerleave', () => setFlash(false));
+    flashBtn.addEventListener('pointercancel', () => setFlash(false));
+    strip.querySelector('[data-act="sel"]').addEventListener('click', () => {
+      showDesk.selectGroup(engine.fixtures, g);
+      renderDeskSelection();
+      syncDeskProgrammerFromSelection();
+    });
+    box.appendChild(strip);
+  }
+
+  // Individual 1-Channel Dimmer Bank (Group D / Single-Channel Dimmers)
+  const dimmers = engine.fixtures.filter(f => f.profileId === 'dimmer_1ch' || getFixtureDeskGroup(f) === 'D');
+  if (dimSec && dimBank) {
+    dimSec.hidden = dimmers.length === 0;
+    dimBank.innerHTML = '';
+    dimmers.forEach((fx, idx) => {
+      const st = showDesk.getFixtureState(fx);
+      const pct = Math.round((st.dimmer ?? 0) * 100);
+      const cell = document.createElement('div');
+      cell.className = 'desk-fader-strip';
+      cell.innerHTML = `
+        <div class="desk-fader-title" title="${fx.name}">Dim ${idx + 1}</div>
+        <div class="desk-fader-sub">DMX ${fx.addr}</div>
+        <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="${fx.name}">
+        <div class="desk-fader-val">${pct}%</div>
+      `;
+      const rng = cell.querySelector('input');
+      const vEl = cell.querySelector('.desk-fader-val');
+      rng.addEventListener('input', () => {
+        st.dimmer = Number(rng.value) / 100;
+        vEl.textContent = `${rng.value}%`;
+        updateDeskFixtureTileVisuals();
+      });
+      dimBank.appendChild(cell);
+    });
+  }
+}
+
+function renderDeskSelection() {
+  const countEl = document.getElementById('deskSelCount');
+  const typeRow = document.getElementById('deskTypeChips');
+  const tilesEl = document.getElementById('deskFixtureTiles');
+  if (!tilesEl) return;
+
+  if (countEl) countEl.textContent = `${showDesk.selectedIds.size} / ${engine.fixtures.length} gewählt`;
+
+  // Group by fixture profile / model
+  if (typeRow) {
+    const byProf = new Map();
+    for (const fx of engine.fixtures) {
+      const pid = fx.profileId || 'unknown';
+      if (!byProf.has(pid)) {
+        const prof = profileMap[pid];
+        const shortName = String(prof?.name || fx.name || pid).split('(')[0].trim();
+        byProf.set(pid, { id: pid, label: shortName, count: 0 });
+      }
+      byProf.get(pid).count++;
+    }
+    typeRow.innerHTML = '';
+    for (const entry of byProf.values()) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'cat-chip';
+      const allOfTypeSelected = engine.fixtures
+        .filter(f => f.profileId === entry.id)
+        .every(f => showDesk.selectedIds.has(f.id));
+      chip.classList.toggle('active', allOfTypeSelected && entry.count > 0);
+      chip.textContent = `${entry.label} (${entry.count})`;
+      chip.addEventListener('click', () => {
+        showDesk.selectByProfile(engine.fixtures, entry.id);
+        renderDeskSelection();
+        syncDeskProgrammerFromSelection();
+      });
+      typeRow.appendChild(chip);
+    }
+  }
+
+  // Individual fixture tiles
+  tilesEl.innerHTML = '';
+  for (const fx of engine.fixtures) {
+    const st = showDesk.getFixtureState(fx);
+    const grp = getFixtureDeskGroup(fx);
+    const selected = showDesk.selectedIds.has(fx.id);
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'desk-fx-tile' + (selected ? ' selected' : '');
+    tile.dataset.fxId = fx.id;
+    const hex = rgb01ToHex(st.col);
+    const pct = Math.round((st.dimmer ?? 0) * 100);
+    tile.innerHTML = `
+      <div class="desk-fx-tile-head">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${fx.name}</span>
+        <span class="desk-fx-dot" style="background:${hex}"></span>
+      </div>
+      <div class="desk-fx-meta">
+        <span>Grp ${grp} · DMX ${fx.addr}</span>
+        <span class="desk-fx-pct">${pct}%</span>
+      </div>
+      <div class="desk-fx-bar"><div class="desk-fx-bar-fill" style="width:${pct}%"></div></div>
+    `;
+    tile.addEventListener('click', (e) => {
+      if (e.shiftKey) showDesk.selectSingle(fx.id);
+      else showDesk.toggleFixture(fx.id);
+      renderDeskSelection();
+      syncDeskProgrammerFromSelection();
+    });
+    tile.addEventListener('dblclick', () => {
+      showDesk.selectSingle(fx.id);
+      renderDeskSelection();
+      syncDeskProgrammerFromSelection();
+    });
+    tilesEl.appendChild(tile);
+  }
+}
+
+function updateDeskFixtureTileVisuals() {
+  const tilesEl = document.getElementById('deskFixtureTiles');
+  if (!tilesEl) return;
+  tilesEl.querySelectorAll('.desk-fx-tile').forEach((tile) => {
+    const st = showDesk.getFixtureState(tile.dataset.fxId);
+    const pct = Math.round((st.dimmer ?? 0) * 100);
+    const dot = tile.querySelector('.desk-fx-dot');
+    const pctEl = tile.querySelector('.desk-fx-pct');
+    const fill = tile.querySelector('.desk-fx-bar-fill');
+    if (dot) dot.style.background = rgb01ToHex(st.col);
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (fill) fill.style.width = `${pct}%`;
+  });
+}
+
+function syncDeskProgrammerFromSelection() {
+  const primary = showDesk.getPrimarySelected(engine.fixtures);
+  if (!primary) return;
+  const st = showDesk.getFixtureState(primary);
+
+  const setVal = (id, outId, val, fmt = (v) => String(v)) => {
+    const el = document.getElementById(id);
+    const out = document.getElementById(outId);
+    if (el) el.value = String(val);
+    if (out) out.textContent = fmt(val);
+  };
+
+  setVal('deskDimSlider', 'deskDimOut', Math.round((st.dimmer ?? 0) * 100), v => `${v}%`);
+  setVal('deskStrobeSlider', 'deskStrobeOut', Math.round((st.strobe ?? 0) * 100), v => Number(v) === 0 ? 'Aus' : `${v}%`);
+  const shutBtn = document.getElementById('deskShutterToggleBtn');
+  if (shutBtn) {
+    shutBtn.textContent = st.shutterClosed ? 'Shutter: Zu' : 'Shutter: Offen';
+    shutBtn.classList.toggle('btn-danger-subtle', Boolean(st.shutterClosed));
+  }
+  const cp = document.getElementById('deskColorPicker');
+  if (cp) cp.value = rgb01ToHex(st.col);
+
+  setVal('deskWhiteSlider', 'deskWhiteOut', st.white === null ? 0 : Math.round(st.white * 100), v => st.white === null ? 'Auto' : `${v}%`);
+  setVal('deskCtoSlider', 'deskCtoOut', Math.round(st.cto ?? 0));
+  setVal('deskColorWheelSlider', 'deskColorWheelOut', st.colorWheel === null ? 0 : Math.round(st.colorWheel), v => st.colorWheel === null ? 'Auto' : String(v));
+  const cwAutoBtn = document.getElementById('deskColorWheelAutoBtn');
+  if (cwAutoBtn) {
+    cwAutoBtn.textContent = st.colorWheel === null ? 'Farbrad: Auto' : `Farbrad: ${st.colorWheel}`;
+    cwAutoBtn.classList.toggle('btn-active', st.colorWheel === null);
+  }
+
+  const panPct = Math.round((st.pan ?? 0.5) * 100);
+  const tiltPct = Math.round((st.tilt ?? 0.45) * 100);
+  setVal('deskPanSlider', 'deskPanOut', panPct, v => `${v}%`);
+  setVal('deskTiltSlider', 'deskTiltOut', tiltPct, v => `${v}%`);
+  const dot = document.getElementById('deskXyDot');
+  if (dot) {
+    dot.style.left = `${panPct}%`;
+    dot.style.top = `${tiltPct}%`;
+  }
+
+  const fxSel = document.getElementById('deskMoveFxSelect');
+  if (fxSel) fxSel.value = st.moveFx || 'static';
+  setVal('deskFxSpeedSlider', 'deskFxSpeedOut', Math.round((st.fxSpeed ?? 0.45) * 100), v => `${v}%`);
+  setVal('deskFxSizeSlider', 'deskFxSizeOut', Math.round((st.fxSize ?? 0.3) * 100), v => `${v}%`);
+  setVal('deskFxSpreadSlider', 'deskFxSpreadOut', Math.round((st.fxSpread ?? 0.25) * 100), v => `${v}%`);
+  const bsChk = document.getElementById('deskBeatSyncChk');
+  if (bsChk) bsChk.checked = showDesk.beatSync;
+
+  setVal('deskZoomSlider', 'deskZoomOut', Math.round(st.zoom ?? 128));
+  setVal('deskFocusSlider', 'deskFocusOut', Math.round(st.focus ?? 128));
+  setVal('deskFrostSlider', 'deskFrostOut', Math.round(st.frost ?? 0));
+  setVal('deskIrisSlider', 'deskIrisOut', Math.round(st.iris ?? 255));
+  setVal('deskGoboSlider', 'deskGoboOut', Math.round(st.gobo ?? 0));
+  setVal('deskGoboRotSlider', 'deskGoboRotOut', Math.round(st.goboRot ?? 0));
+  setVal('deskPrismSlider', 'deskPrismOut', Math.round(st.prism ?? 0));
+  setVal('deskPrismRotSlider', 'deskPrismRotOut', Math.round(st.prismRot ?? 0));
+  setVal('deskPtSpeedSlider', 'deskPtSpeedOut', Math.round(st.speed ?? 0));
+  setVal('deskControlSlider', 'deskControlOut', Math.round(st.control ?? 0));
+
+  renderDeskRawChannels();
+}
+
+function renderDeskRawChannels() {
+  const titleEl = document.getElementById('deskRawFixtureTitle');
+  const listEl = document.getElementById('deskRawChannelList');
+  if (!listEl) return;
+  const primary = showDesk.getPrimarySelected(engine.fixtures);
+  if (!primary) {
+    if (titleEl) titleEl.textContent = 'Keine Lampe gewählt';
+    listEl.innerHTML = '';
+    return;
+  }
+  const prof = profileMap[primary.profileId];
+  const st = showDesk.getFixtureState(primary);
+  if (titleEl) titleEl.textContent = `${primary.name} (DMX ${primary.addr})`;
+  listEl.innerHTML = '';
+  const chs = Array.isArray(prof?.channels) ? prof.channels : [];
+  chs.forEach((ch, idx) => {
+    const dmxAddr = primary.addr + idx;
+    const dmxIdx = dmxAddr - 1;
+    const hasOv = st.rawOverrides && Number.isFinite(st.rawOverrides[idx]);
+    const liveVal = hasOv ? st.rawOverrides[idx] : (dmxIdx >= 0 && dmxIdx < 512 ? dmxEngine.universe[dmxIdx] : 0);
+    const roleLabel = CHANNEL_ROLES.find(r => r.id === ch.role)?.label || ch.role;
+
+    const row = document.createElement('div');
+    row.className = 'desk-raw-row' + (hasOv ? ' overridden' : '');
+    row.innerHTML = `
+      <span class="badge-mono">Ch ${idx + 1} (${dmxAddr})</span>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${roleLabel}">${roleLabel}</span>
+      <input type="range" min="0" max="255" value="${liveVal}" aria-label="DMX Kanal ${dmxAddr} ${roleLabel}">
+      <span class="badge-mono" data-desk-raw-idx="${dmxIdx}">${liveVal}</span>
+    `;
+    const rng = row.querySelector('input');
+    const out = row.querySelector('[data-desk-raw-idx]');
+    rng.addEventListener('input', () => {
+      const v = Number(rng.value);
+      // Apply raw override to ALL selected fixtures that share the same profile!
+      const targets = engine.fixtures.filter(f => showDesk.selectedIds.has(f.id) && f.profileId === primary.profileId);
+      const list = targets.length ? targets : [primary];
+      for (const fx of list) showDesk.setRawOverride(fx.id, idx, v);
+      row.classList.add('overridden');
+      out.textContent = String(v);
+    });
+    listEl.appendChild(row);
+  });
+}
+
+function renderDeskScenes() {
+  const grid = document.getElementById('deskSceneGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  showDesk.scenes.forEach((sc, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'desk-scene-btn' + (showDesk.activeSceneId === sc.id ? ' active' : '');
+    const keyHint = idx < 8 ? `Taste ${idx + 1}` : `#${idx + 1}`;
+    btn.innerHTML = `
+      <span class="desk-scene-num">${keyHint}</span>
+      <span>${sc.name}</span>
+    `;
+    btn.addEventListener('click', () => {
+      showDesk.recallScene(sc.id, engine.fixtures, showDesk.fadeTime);
+      renderShowDeskAll();
+      showToast(`Szene: ${sc.name} (${showDesk.fadeTime}s Fade)`);
+    });
+    grid.appendChild(btn);
+  });
+}
+
+function renderShowDeskAll() {
+  syncDeskActionButtons();
+  renderDeskGroupFaders();
+  renderDeskSelection();
+  syncDeskProgrammerFromSelection();
+  renderDeskScenes();
+}
+
+// Populate static Show Desk controls (Color Swatches, Position Presets, Movement FX)
+(function initShowDeskStaticUI() {
+  // Swatches
+  const swBox = document.getElementById('deskColorSwatches');
+  if (swBox) {
+    DESK_COLOR_SWATCHES.forEach((sw) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'desk-swatch-btn';
+      btn.style.background = sw.hex;
+      btn.title = sw.name;
+      btn.setAttribute('aria-label', sw.name);
+      btn.addEventListener('click', () => {
+        showDesk.applyToSelected(engine.fixtures, {
+          col: [...sw.rgb],
+          white: sw.white,
+          cto: sw.cto,
+          colorWheel: null,
+        });
+        updateDeskFixtureTileVisuals();
+        syncDeskProgrammerFromSelection();
+      });
+      swBox.appendChild(btn);
+    });
+  }
+
+  // Position Presets
+  const posBox = document.getElementById('deskPosPresets');
+  if (posBox) {
+    DESK_POSITION_PRESETS.forEach((pr) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-sm';
+      btn.textContent = pr.label;
+      btn.addEventListener('click', () => {
+        showDesk.applyPositionPreset(engine.fixtures, pr.id);
+        syncDeskProgrammerFromSelection();
+      });
+      posBox.appendChild(btn);
+    });
+  }
+
+  // Movement FX Dropdown
+  const fxSel = document.getElementById('deskMoveFxSelect');
+  if (fxSel) {
+    DESK_MOVE_FX.forEach((m) => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.label;
+      fxSel.appendChild(opt);
+    });
+    fxSel.addEventListener('change', () => {
+      showDesk.applyToSelected(engine.fixtures, { moveFx: fxSel.value });
+    });
+  }
+
+  // Programmer Sub-Tabs
+  document.querySelectorAll('.desk-prog-tab').forEach((tabBtn) => {
+    tabBtn.addEventListener('click', () => {
+      deskProgTab = tabBtn.dataset.desktab || 'color';
+      document.querySelectorAll('.desk-prog-tab').forEach(b => b.setAttribute('aria-selected', b === tabBtn ? 'true' : 'false'));
+      document.querySelectorAll('.desk-prog-pane').forEach(p => p.classList.toggle('active', p.id === `desktab-${deskProgTab}`));
+      if (deskProgTab === 'raw') renderDeskRawChannels();
+    });
+  });
+
+  // Top Action Buttons
+  document.getElementById('deskDmxLiveBtn')?.addEventListener('click', () => {
+    showDesk.dmxLive = !showDesk.dmxLive;
+    syncDeskActionButtons();
+    showToast(showDesk.dmxLive ? 'SHOW Lichtpult: DMX-Ausgabe AKTIV' : 'SHOW Lichtpult: Standby (DMX 0)');
+  });
+  document.getElementById('deskBlackoutBtn')?.addEventListener('click', () => {
+    showDesk.blackout = !showDesk.blackout;
+    syncDeskActionButtons();
+  });
+  document.getElementById('deskFreezeBtn')?.addEventListener('click', () => {
+    showDesk.freeze = !showDesk.freeze;
+    syncDeskActionButtons();
+  });
+  const bindHold = (id, prop) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const set = (on) => { showDesk[prop] = on; syncDeskActionButtons(); };
+    el.addEventListener('pointerdown', (e) => { e.preventDefault(); set(true); });
+    el.addEventListener('pointerup', () => set(false));
+    el.addEventListener('pointerleave', () => set(false));
+    el.addEventListener('pointercancel', () => set(false));
+  };
+  bindHold('deskBlinderBtn', 'holdBlinder');
+  bindHold('deskStrobeBtn', 'holdStrobe');
+
+  // 1-Click Wolfmix Concert Patch Loader
+  document.getElementById('deskLoadConcertRigBtn')?.addEventListener('click', () => {
+    const savedName = 'Konzert-Setup (Wolfmix Patch)';
+    const src = appConfig?.savedRigs?.[savedName] || buildPresetRig('concert_wolfmix');
+    engine.fixtures = src.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
+    engine.settings.preset = appConfig?.savedRigs?.[savedName] ? `saved:${savedName}` : 'concert_wolfmix';
+    engine.act.fill(1);
+    persistRig(true);
+    sendRigUpdate();
+    showDesk.syncFixtures(engine.fixtures);
+    showDesk.recallScene('sc_einlass', engine.fixtures, 0);
+    renderShowDeskAll();
+    showToast('Konzert-Patch geladen: 4× UP-B200M, 2× DMH 300, Co6 Flood, 6× Dimmer');
+  });
+
+  // Dimmer Bank quick buttons
+  const setAllDimmers = (val) => {
+    engine.fixtures
+      .filter(f => f.profileId === 'dimmer_1ch' || getFixtureDeskGroup(f) === 'D')
+      .forEach((f) => { showDesk.getFixtureState(f).dimmer = val; });
+    renderDeskGroupFaders();
+    updateDeskFixtureTileVisuals();
+  };
+  document.getElementById('deskDimmersAll0Btn')?.addEventListener('click', () => setAllDimmers(0));
+  document.getElementById('deskDimmersAll70Btn')?.addEventListener('click', () => setAllDimmers(0.7));
+  document.getElementById('deskDimmersAll100Btn')?.addEventListener('click', () => setAllDimmers(1));
+
+  // Quick Selection Chips
+  document.getElementById('deskQuickSelectRow')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-desksel]');
+    if (!btn) return;
+    const cmd = btn.dataset.desksel;
+    if (cmd === 'all') showDesk.selectAll(engine.fixtures);
+    else if (cmd === 'none') showDesk.selectNone();
+    else if (cmd === 'odd') showDesk.selectOddEven(engine.fixtures, true);
+    else if (cmd === 'even') showDesk.selectOddEven(engine.fixtures, false);
+    else if (cmd.startsWith('grp:')) showDesk.selectGroup(engine.fixtures, cmd.slice(4));
+    renderDeskSelection();
+    syncDeskProgrammerFromSelection();
+  });
+
+  // Locate & Home buttons
+  document.getElementById('deskLocateSelBtn')?.addEventListener('click', () => {
+    const primary = showDesk.getPrimarySelected(engine.fixtures);
+    if (primary) {
+      dmxEngine.locateFixture(primary.id, 2000);
+      showToast(`Test-Flash: ${primary.name} (DMX ${primary.addr})`);
+    }
+  });
+  document.getElementById('deskHomeSelBtn')?.addEventListener('click', () => {
+    showDesk.homeSelected(engine.fixtures);
+    renderShowDeskAll();
+  });
+
+  // Dimmer, Strobe, Shutter & Color sliders
+  const bindNumSlider = (id, outId, applyFn, fmt = (v) => String(v)) => {
+    const el = document.getElementById(id);
+    const out = document.getElementById(outId);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const v = Number(el.value);
+      if (out) out.textContent = fmt(v);
+      applyFn(v);
+    });
+  };
+
+  bindNumSlider('deskDimSlider', 'deskDimOut', (v) => {
+    showDesk.applyToSelected(engine.fixtures, { dimmer: v / 100 });
+    renderDeskGroupFaders();
+    updateDeskFixtureTileVisuals();
+  }, v => `${v}%`);
+
+  document.querySelectorAll('.desk-dim-preset').forEach((b) => {
+    b.addEventListener('click', () => {
+      const pct = Number(b.dataset.dim) || 0;
+      showDesk.applyToSelected(engine.fixtures, { dimmer: pct / 100 });
+      renderDeskGroupFaders();
+      updateDeskFixtureTileVisuals();
+      syncDeskProgrammerFromSelection();
+    });
+  });
+
+  document.getElementById('deskShutterToggleBtn')?.addEventListener('click', () => {
+    const primary = showDesk.getPrimarySelected(engine.fixtures);
+    const nextClosed = !(primary ? showDesk.getFixtureState(primary).shutterClosed : false);
+    showDesk.applyToSelected(engine.fixtures, { shutterClosed: nextClosed });
+    syncDeskProgrammerFromSelection();
+  });
+
+  bindNumSlider('deskStrobeSlider', 'deskStrobeOut', (v) => {
+    showDesk.applyToSelected(engine.fixtures, { strobe: v / 100 });
+  }, v => v === 0 ? 'Aus' : `${v}%`);
+
+  document.getElementById('deskColorPicker')?.addEventListener('input', (e) => {
+    const rgb = hexToRgb01(e.target.value);
+    showDesk.applyToSelected(engine.fixtures, { col: rgb, white: null, colorWheel: null });
+    updateDeskFixtureTileVisuals();
+    const cwBtn = document.getElementById('deskColorWheelAutoBtn');
+    if (cwBtn) { cwBtn.textContent = 'Farbrad: Auto'; cwBtn.classList.add('btn-active'); }
+  });
+
+  bindNumSlider('deskWhiteSlider', 'deskWhiteOut', (v) => {
+    showDesk.applyToSelected(engine.fixtures, { white: v / 100 });
+  }, v => `${v}%`);
+
+  bindNumSlider('deskCtoSlider', 'deskCtoOut', (v) => {
+    showDesk.applyToSelected(engine.fixtures, { cto: v });
+  });
+
+  bindNumSlider('deskColorWheelSlider', 'deskColorWheelOut', (v) => {
+    showDesk.applyToSelected(engine.fixtures, { colorWheel: v });
+    const cwBtn = document.getElementById('deskColorWheelAutoBtn');
+    if (cwBtn) { cwBtn.textContent = `Farbrad: ${v}`; cwBtn.classList.remove('btn-active'); }
+  });
+
+  document.getElementById('deskColorWheelAutoBtn')?.addEventListener('click', () => {
+    showDesk.applyToSelected(engine.fixtures, { colorWheel: null });
+    syncDeskProgrammerFromSelection();
+  });
+
+  // Pan/Tilt XY Pad + Sliders
+  const xyPad = document.getElementById('deskXyPad');
+  const xyDot = document.getElementById('deskXyDot');
+  let xyDragging = false;
+  const applyXy = (clientX, clientY) => {
+    if (!xyPad) return;
+    const rect = xyPad.getBoundingClientRect();
+    const pan = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const tilt = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    showDesk.applyToSelected(engine.fixtures, { pan, tilt });
+    const pPct = Math.round(pan * 100);
+    const tPct = Math.round(tilt * 100);
+    if (xyDot) { xyDot.style.left = `${pPct}%`; xyDot.style.top = `${tPct}%`; }
+    const ps = document.getElementById('deskPanSlider'); if (ps) ps.value = String(pPct);
+    const po = document.getElementById('deskPanOut'); if (po) po.textContent = `${pPct}%`;
+    const ts = document.getElementById('deskTiltSlider'); if (ts) ts.value = String(tPct);
+    const to = document.getElementById('deskTiltOut'); if (to) to.textContent = `${tPct}%`;
+  };
+  if (xyPad) {
+    xyPad.addEventListener('pointerdown', (e) => {
+      xyDragging = true;
+      xyPad.setPointerCapture(e.pointerId);
+      applyXy(e.clientX, e.clientY);
+    });
+    xyPad.addEventListener('pointermove', (e) => { if (xyDragging) applyXy(e.clientX, e.clientY); });
+    xyPad.addEventListener('pointerup', () => { xyDragging = false; });
+    xyPad.addEventListener('pointercancel', () => { xyDragging = false; });
+  }
+
+  bindNumSlider('deskPanSlider', 'deskPanOut', (v) => {
+    showDesk.applyToSelected(engine.fixtures, { pan: v / 100 });
+    if (xyDot) xyDot.style.left = `${v}%`;
+  }, v => `${v}%`);
+  bindNumSlider('deskTiltSlider', 'deskTiltOut', (v) => {
+    showDesk.applyToSelected(engine.fixtures, { tilt: v / 100 });
+    if (xyDot) xyDot.style.top = `${v}%`;
+  }, v => `${v}%`);
+
+  bindNumSlider('deskFxSpeedSlider', 'deskFxSpeedOut', (v) => showDesk.applyToSelected(engine.fixtures, { fxSpeed: v / 100 }), v => `${v}%`);
+  bindNumSlider('deskFxSizeSlider', 'deskFxSizeOut', (v) => showDesk.applyToSelected(engine.fixtures, { fxSize: v / 100 }), v => `${v}%`);
+  bindNumSlider('deskFxSpreadSlider', 'deskFxSpreadOut', (v) => showDesk.applyToSelected(engine.fixtures, { fxSpread: v / 100 }), v => `${v}%`);
+  document.getElementById('deskBeatSyncChk')?.addEventListener('change', (e) => {
+    showDesk.beatSync = e.target.checked;
+  });
+
+  // Beam & Optics Sliders
+  bindNumSlider('deskZoomSlider', 'deskZoomOut', (v) => showDesk.applyToSelected(engine.fixtures, { zoom: v }));
+  bindNumSlider('deskFocusSlider', 'deskFocusOut', (v) => showDesk.applyToSelected(engine.fixtures, { focus: v }));
+  bindNumSlider('deskFrostSlider', 'deskFrostOut', (v) => showDesk.applyToSelected(engine.fixtures, { frost: v }));
+  bindNumSlider('deskIrisSlider', 'deskIrisOut', (v) => showDesk.applyToSelected(engine.fixtures, { iris: v }));
+  bindNumSlider('deskGoboSlider', 'deskGoboOut', (v) => showDesk.applyToSelected(engine.fixtures, { gobo: v }));
+  bindNumSlider('deskGoboRotSlider', 'deskGoboRotOut', (v) => showDesk.applyToSelected(engine.fixtures, { goboRot: v }));
+  bindNumSlider('deskPrismSlider', 'deskPrismOut', (v) => showDesk.applyToSelected(engine.fixtures, { prism: v }));
+  bindNumSlider('deskPrismRotSlider', 'deskPrismRotOut', (v) => showDesk.applyToSelected(engine.fixtures, { prismRot: v }));
+  bindNumSlider('deskPtSpeedSlider', 'deskPtSpeedOut', (v) => showDesk.applyToSelected(engine.fixtures, { speed: v }));
+  bindNumSlider('deskControlSlider', 'deskControlOut', (v) => showDesk.applyToSelected(engine.fixtures, { control: v }));
+
+  // Clear Raw Overrides
+  document.getElementById('deskClearRawBtn')?.addEventListener('click', () => {
+    showDesk.clearRawOverrides(engine.fixtures);
+    renderDeskRawChannels();
+    showToast('Manuelle DMX-Kanal-Overrides zurückgesetzt');
+  });
+
+  // Fade Time Selector
+  document.querySelectorAll('.desk-fade-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      showDesk.fadeTime = Number(btn.dataset.fade) || 0;
+      document.querySelectorAll('.desk-fade-btn').forEach(b => b.classList.toggle('btn-active', b === btn));
+    });
+  });
+
+  // Scene Management (Save, Overwrite, Delete)
+  document.getElementById('deskSaveSceneBtn')?.addEventListener('click', () => {
+    const inp = document.getElementById('deskSceneNameInput');
+    const name = (inp?.value || '').trim() || `Szene ${showDesk.scenes.length + 1}`;
+    const sc = showDesk.saveNewScene(name, engine.fixtures);
+    if (inp) inp.value = '';
+    persistConcertScenes();
+    renderDeskScenes();
+    showToast(`Szene „${sc.name}“ gespeichert`);
+  });
+
+  document.getElementById('deskOverwriteSceneBtn')?.addEventListener('click', () => {
+    if (!showDesk.activeSceneId) {
+      showToast('Bitte zuerst eine Szene auswählen');
+      return;
+    }
+    const sc = showDesk.overwriteScene(showDesk.activeSceneId, engine.fixtures);
+    if (sc) {
+      persistConcertScenes();
+      renderDeskScenes();
+      showToast(`Szene „${sc.name}“ aktualisiert`);
+    }
+  });
+
+  document.getElementById('deskDeleteSceneBtn')?.addEventListener('click', () => {
+    if (!showDesk.activeSceneId) {
+      showToast('Bitte zuerst eine Szene auswählen');
+      return;
+    }
+    const sc = showDesk.scenes.find(s => s.id === showDesk.activeSceneId);
+    showDesk.deleteScene(showDesk.activeSceneId);
+    persistConcertScenes();
+    renderDeskScenes();
+    showToast(`Szene „${sc?.name || ''}“ gelöscht`);
+  });
+})();
 
 // ---------------------------------------------------------------------------
 // Engine Event Hooks -> OS2L Beat Sync & Auto Song Color Rotation
@@ -3617,10 +4438,16 @@ function stepAndDispatch() {
   // In Wi-Fi Remote mode, PC Master drives ShowEngine, DMX, MIDI & Visual frames!
   if (!isMasterClient) return;
 
-  const frame = engine.step(dt);
+  // Keep running SHOW desk smoothly even while visiting global SETUP!
+  const useShowDesk = appMode === 'show' || (appMode === 'setup' && lastControlMode === 'show');
+  const frame = useShowDesk
+    ? showDesk.step(dt, engine.fixtures, profileMap, engine)
+    : engine.step(dt);
   latestFrame = frame;
 
-  const outputActive = engine.running || engine.testScene !== 'off' || dmxEngine.hasActiveOverride();
+  const outputActive = useShowDesk
+    ? (showDesk.dmxLive || dmxEngine.hasActiveOverride())
+    : (engine.running || engine.testScene !== 'off' || dmxEngine.hasActiveOverride());
 
   // 1. Wolfmix MK2 MIDI (only when show is running)
   if (midiCtrl && engine.running) midiCtrl.onShowFrame(frame);
@@ -3661,7 +4488,10 @@ function paintUI() {
     if (!isMasterClient && appConfig) {
       dmxEngine.compute(frame, engine.fixtures, profileMap);
     }
-    renderer.render(frame, engine.fixtures);
+    const stageHidden = appMode === 'setup' || (appMode !== 'editor' && Boolean(stageCollapsedByMode[appMode]));
+    if (!stageHidden) {
+      renderer.render(frame, engine.fixtures);
+    }
 
     beatLed.classList.toggle('on', frame.beatPulse > 0.45);
     bpmVal.textContent = frame.bpm.toFixed(1);
@@ -3681,12 +4511,20 @@ function paintUI() {
       dmxMiniBars[i].style.height = `${Math.max(4, Math.round((dmxEngine.universe[i] / 255) * 100))}%`;
     }
 
-    // Live DMX channel values in Editor Inspector
+    // Live DMX channel values in Editor Inspector & SHOW Raw tab
     if (appMode === 'editor' && selectedFixtureId) {
       const chMap = document.getElementById('inspChannelMap');
       if (chMap) {
         chMap.querySelectorAll('[data-dmx-idx]').forEach((sp) => {
           const idx = Number(sp.dataset.dmxIdx);
+          if (idx >= 0 && idx < 512) sp.textContent = String(dmxEngine.universe[idx]);
+        });
+      }
+    } else if (appMode === 'show' && deskProgTab === 'raw') {
+      const rawList = document.getElementById('deskRawChannelList');
+      if (rawList) {
+        rawList.querySelectorAll('[data-desk-raw-idx]').forEach((sp) => {
+          const idx = Number(sp.dataset.deskRawIdx);
           if (idx >= 0 && idx < 512) sp.textContent = String(dmxEngine.universe[idx]);
         });
       }
