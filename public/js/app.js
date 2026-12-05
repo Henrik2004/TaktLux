@@ -3780,8 +3780,9 @@ window.addEventListener('keydown', (e) => {
       else { engine.tapBpm(); pushSyncState(true); }
       return;
     }
-    if (e.key >= '1' && e.key <= '8') {
-      const sc = showDesk.scenes[Number(e.key) - 1];
+    if ((e.key >= '1' && e.key <= '9') || e.key === '0') {
+      const idx = e.key === '0' ? 9 : Number(e.key) - 1;
+      const sc = showDesk.scenes[idx];
       if (sc) triggerDeskRecallScene(sc);
     }
     return;
@@ -4244,7 +4245,7 @@ function renderDeskScenes() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'desk-scene-btn' + (showDesk.activeSceneId === sc.id ? ' active' : '');
-    const keyHint = idx < 8 ? `Taste ${idx + 1}` : `#${idx + 1}`;
+    const keyHint = idx < 9 ? `Taste ${idx + 1}` : (idx === 9 ? 'Taste 0' : `#${idx + 1}`);
     btn.innerHTML = `
       <span class="desk-scene-num">${keyHint}</span>
       <span>${sc.name}</span>

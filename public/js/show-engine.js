@@ -242,20 +242,20 @@ export function buildPresetRig(name) {
   };
 
   if (name === 'concert_wolfmix') {
-    // Konzert-Setup (Wolfmix Patch): 4x UP-B200M 5R (A), 2x DMH 300 (B), 1x Ignition Co6 (C), 6x 1ch Dimmer (D)
-    add(0, 0.16, 0.14, 90,  { id: 'b200_1', name: 'UP-B200M 5R #1', profileId: 'up_b200m_5r_18ch', addr: 1,  dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(0, 0.38, 0.14, 90,  { id: 'b200_2', name: 'UP-B200M 5R #2', profileId: 'up_b200m_5r_18ch', addr: 19, dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(0, 0.62, 0.14, 90,  { id: 'b200_3', name: 'UP-B200M 5R #3', profileId: 'up_b200m_5r_18ch', addr: 37, dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(0, 0.84, 0.14, 90,  { id: 'b200_4', name: 'UP-B200M 5R #4', profileId: 'up_b200m_5r_18ch', addr: 55, dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(9, 0.28, 0.20, 90,  { id: 'dmh_1',  name: 'DMH 300 #1',     profileId: 'futurelight_dmh300_21ch', addr: 73, dmxEnabled: true, group: 'head', deskGroup: 'B' });
-    add(9, 0.72, 0.20, 90,  { id: 'dmh_2',  name: 'DMH 300 #2',     profileId: 'futurelight_dmh300_21ch', addr: 94, dmxEnabled: true, group: 'head', deskGroup: 'B' });
-    add(1, 0.50, 0.12, 90,  { id: 'co6_1',  name: 'Co6 LED Flood IP65', profileId: 'ignition_co6_6ch', addr: 129, dmxEnabled: true, group: 'wash', deskGroup: 'C' });
-    add(8, 0.15, 0.72, 270, { id: 'dim_1',  name: 'Dimmer 1 (Ch 115)', profileId: 'dimmer_1ch', addr: 115, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.29, 0.72, 270, { id: 'dim_2',  name: 'Dimmer 2 (Ch 116)', profileId: 'dimmer_1ch', addr: 116, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.43, 0.72, 270, { id: 'dim_3',  name: 'Dimmer 3 (Ch 117)', profileId: 'dimmer_1ch', addr: 117, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.57, 0.72, 270, { id: 'dim_4',  name: 'Dimmer 4 (Ch 118)', profileId: 'dimmer_1ch', addr: 118, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.71, 0.72, 270, { id: 'dim_5',  name: 'Dimmer 5 (Ch 119)', profileId: 'dimmer_1ch', addr: 119, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.85, 0.72, 270, { id: 'dim_6',  name: 'Dimmer 6 (Ch 120)', profileId: 'dimmer_1ch', addr: 120, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    // Konzert-Setup (Front-Traverse): 4x UP-B200M 5R (A), 2x DMH 300 (B), 1x Ignition Co6 Mitte (C), 6x Frontlicht-Dimmer (D)
+    add(0, 0.14, 0.14, 90, { id: 'b200_1', name: 'UP-B200M 5R #1', profileId: 'up_b200m_5r_18ch', addr: 1,  dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(0, 0.41, 0.14, 90, { id: 'b200_2', name: 'UP-B200M 5R #2', profileId: 'up_b200m_5r_18ch', addr: 19, dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(0, 0.59, 0.14, 90, { id: 'b200_3', name: 'UP-B200M 5R #3', profileId: 'up_b200m_5r_18ch', addr: 37, dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(0, 0.86, 0.14, 90, { id: 'b200_4', name: 'UP-B200M 5R #4', profileId: 'up_b200m_5r_18ch', addr: 55, dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(9, 0.30, 0.16, 90, { id: 'dmh_1',  name: 'DMH 300 #1',     profileId: 'futurelight_dmh300_21ch', addr: 73, dmxEnabled: true, group: 'head', deskGroup: 'B' });
+    add(9, 0.70, 0.16, 90, { id: 'dmh_2',  name: 'DMH 300 #2',     profileId: 'futurelight_dmh300_21ch', addr: 94, dmxEnabled: true, group: 'head', deskGroup: 'B' });
+    add(1, 0.50, 0.12, 90, { id: 'co6_1',  name: 'Co6 LED Flood IP65', profileId: 'ignition_co6_6ch', addr: 129, dmxEnabled: true, group: 'wash', deskGroup: 'C' });
+    add(8, 0.19, 0.08, 90, { id: 'dim_1',  name: 'Frontlicht 1 (Ch 115)', profileId: 'dimmer_1ch', addr: 115, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.33, 0.08, 90, { id: 'dim_2',  name: 'Frontlicht 2 (Ch 116)', profileId: 'dimmer_1ch', addr: 116, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.45, 0.08, 90, { id: 'dim_3',  name: 'Frontlicht 3 (Ch 117)', profileId: 'dimmer_1ch', addr: 117, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.55, 0.08, 90, { id: 'dim_4',  name: 'Frontlicht 4 (Ch 118)', profileId: 'dimmer_1ch', addr: 118, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.67, 0.08, 90, { id: 'dim_5',  name: 'Frontlicht 5 (Ch 119)', profileId: 'dimmer_1ch', addr: 119, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.81, 0.08, 90, { id: 'dim_6',  name: 'Frontlicht 6 (Ch 120)', profileId: 'dimmer_1ch', addr: 120, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
   } else if (name === 'mobile_dj' || name === 'mein_rig') {
     // Mobile DJ Setup: 4x Wash Moving Heads + KLS 4er-Bar + Center Effekt + Halogen-Blinder
     add(0, 0.28, 0.66, 285, { id: 'mh1', name: 'Wash MH 1 (Links Außen)',  addr: 17, dmxEnabled: true });
