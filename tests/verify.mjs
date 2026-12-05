@@ -662,6 +662,35 @@ await test('ConcertShowDesk + Wolfmix Concert Rig (4x UP-B200M, 2x DMH300 CMY, C
   const syncU = dmx.compute(syncFrame, rig, profiles);
   assert.ok(syncU[128] > 90 && syncU[128] < 120, `Synced Co6 dimmer (0.5 * 0.85 * 255 ≈ 108), got ${syncU[128]}`);
   assert.equal(syncU[14], 195, 'Synced UP-B200M #1 CH15 override must output 195 on PC Master');
+
+  // 5. Generic / rig-agnostic SHOW desk: rename, reorder, cross-rig byGroup recall + KLS/Halogen/Fog control
+  const savedSc = pcDesk.saveNewScene('Custom Look', rig);
+  assert.ok(savedSc.byGroup && savedSc.byGroup.C, 'Saved scene must store generic byGroup fallback for any rig');
+  assert.ok(pcDesk.renameScene(savedSc.id, 'Zugabe Final'), 'renameScene must rename active scene');
+  assert.equal(pcDesk.scenes[pcDesk.scenes.length - 1].name, 'Zugabe Final');
+  assert.ok(pcDesk.moveScene(savedSc.id, -1), 'moveScene(-1) must reorder scene left');
+  assert.equal(pcDesk.scenes[pcDesk.scenes.length - 2].id, savedSc.id);
+
+  // Drive a completely different rig (KLS 4er-Bar + Halogen Blinder + Fog) manually via SHOW desk
+  const djRig = [
+    { id: 'kls', profileId: 'kls_bar_15ch_a', dmxEnabled: true, addr: 1, group: 'wash', deskGroup: 'C', dimLimit: 100 },
+    { id: 'hal', profileId: 'halogen_blinder', dmxEnabled: true, addr: 20, group: 'strobe', deskGroup: 'D', dimLimit: 100 },
+    { id: 'fog', profileId: 'fog', dmxEnabled: true, addr: 25, group: 'strobe', deskGroup: 'D', dimLimit: 100 },
+  ];
+  pcDesk.syncFixtures(djRig);
+  pcDesk.grandMaster = 1.0;
+  pcDesk.groupMasters = { A: 1, B: 1, C: 1, D: 1 };
+  pcDesk.selectSingle('kls');
+  pcDesk.applyToSelected(djRig, { dimmer: 1.0, col: [0, 1, 0] });
+  pcDesk.selectSingle('hal');
+  pcDesk.applyToSelected(djRig, { dimmer: 1.0 });
+  pcDesk.selectSingle('fog');
+  pcDesk.applyToSelected(djRig, { dimmer: 0.8 });
+  const djU = dmx.compute(pcDesk.step(0.02, djRig, profiles), djRig, profiles);
+  // KLS seg0 RGB at idx 3..5 must be pure manual Green [0, 255, 0] (not auto chase!)
+  assert.deepEqual(Array.from(djU.slice(3, 6)), [0, 255, 0], 'SHOW desk must drive multi-segment KLS directly to chosen color');
+  assert.ok(djU[19] >= 210 && djU[19] <= 217, `SHOW desk Halogen Blinder must obey dimmer with 85% cap (~217), got ${djU[19]}`);
+  assert.ok(djU[24] >= 200, `SHOW desk Fog machine must obey dimmer slider (~204), got ${djU[24]}`);
 });
 
 await test('DmxUniverseEngine setTestPose drives Pan/Tilt directly to Min/Mid/Max limits', () => {

@@ -448,13 +448,23 @@ export class DmxUniverseEngine {
           case 'prism':         val = Number.isFinite(st?.prism) ? clampByte(st.prism) : 0; break;
           case 'prism_rot':     val = Number.isFinite(st?.prismRot) ? clampByte(st.prismRot) : 0; break;
           case 'control':       val = Number.isFinite(st?.control) ? clampByte(st.control) : 0; break;
-          case 'halogen_dim':   val = Math.max(halPreheat, clampByte(halMain * halSplitL)); break;
-          case 'halogen_dim_2': val = Math.max(halPreheat, clampByte(halMain * halSplitR)); break;
+          case 'halogen_dim':
+            val = isManualDesk
+              ? ((frame.black || 0) > 0.8 ? 0 : Math.max(halPreheat, clampByte(Math.min(halCap, dim) * 255)))
+              : Math.max(halPreheat, clampByte(halMain * halSplitL));
+            break;
+          case 'halogen_dim_2':
+            val = isManualDesk
+              ? ((frame.black || 0) > 0.8 ? 0 : Math.max(halPreheat, clampByte(Math.min(halCap, dim) * 255)))
+              : Math.max(halPreheat, clampByte(halMain * halSplitR));
+            break;
           case 'laser_mode': {
             if (isBlackout) {
               val = 0;
             } else if (isLoc || frame.testScene) {
               val = 200;
+            } else if (isManualDesk) {
+              val = dim > 0.05 ? clampByte(Number.isFinite(st?.gobo) && st.gobo > 10 ? st.gobo : 200) : 0;
             } else if ((frame.L || 0) > 0.42 || (frame.build || 0) > 0.3 || (frame.dropT ?? 99) < 8) {
               val = 160 + ((((frame.look || 0) % 4) + 4) % 4) * 24;
             } else {
@@ -462,10 +472,15 @@ export class DmxUniverseEngine {
             }
             break;
           }
-          case 'laser_pattern': val = clampByte(((frame.look || 0) % 16) * 16); break;
+          case 'laser_pattern':
+            val = isManualDesk
+              ? (Number.isFinite(st?.gobo) ? clampByte(st.gobo) : 0)
+              : clampByte(((frame.look || 0) % 16) * 16);
+            break;
           case 'fx_speed': {
             if (isBlackout) val = 0;
             else if (isLoc) val = 128;
+            else if (isManualDesk) val = Number.isFinite(st?.speed) && st.speed > 0 ? clampByte(st.speed) : clampByte(dim * 180);
             else if (frame.staticIdle) val = 30;
             else val = clampByte((0.20 + 0.70 * clamp(frame.L || 0.5, 0, 1)) * 255);
             break;
@@ -473,6 +488,7 @@ export class DmxUniverseEngine {
           case 'fx_rotation': {
             if (isBlackout || frame.staticIdle) val = 0;
             else if (isLoc) val = 64;
+            else if (isManualDesk) val = Number.isFinite(st?.prismRot) && st.prismRot > 0 ? clampByte(st.prismRot) : (dim > 0.05 ? 64 : 0);
             else {
               const energy = clamp(frame.L || 0.5, 0.15, 1.0);
               const dir = Math.floor((frame.beatNo || 0) / 8) % 2;
@@ -485,12 +501,17 @@ export class DmxUniverseEngine {
           case 'fx_program': {
             if (isBlackout) val = 0;
             else if (isLoc) val = 15;
+            else if (isManualDesk) val = (Number.isFinite(st?.prism) && st.prism > 0) ? clampByte(st.prism) : (effStrobe > 0.05 || (frame.blinder || 0) > 0.15 ? 15 : 0);
             else if (isStrobing || (frame.blinder || 0) > 0.15) val = 15;
             else if ((frame.dropT ?? 99) < 4) val = 15 + (((frame.beatNo || 0) % 8) * 10);
             else val = 0;
             break;
           }
-          case 'fog':           val = (isLoc || (frame.co2 || 0) > 0.35 || (frame.dropT ?? 99) < 1.2) ? 255 : 0; break;
+          case 'fog':
+            val = isManualDesk
+              ? ((!isBlackout && dim > 0.05) ? clampByte(dim * 255) : 0)
+              : ((isLoc || (frame.co2 || 0) > 0.35 || (frame.dropT ?? 99) < 1.2) ? 255 : 0);
+            break;
           case 'fixed':         val = clampByte(ch.value ?? 0); break;
           case 'seg_r':
           case 'seg_g':
@@ -504,7 +525,7 @@ export class DmxUniverseEngine {
             } else {
               let sCol;
               let pulse = 1.0;
-              if (isPose) {
+              if (isPose || isManualDesk) {
                 sCol = col;
               } else if (isRingHead) {
                 // 3-Ring Concentric RGBW Moving Head (e.g. UP-MH1915 23ch: Ring 1 / Ring 2 / Ring 3)

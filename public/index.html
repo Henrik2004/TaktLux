@@ -21,7 +21,7 @@
       </div>
 
       <nav class="mode-nav" aria-label="Arbeitsbereich">
-        <button type="button" class="mode-nav-btn" data-mode="live" aria-current="page" data-i18n="nav.live">LIVE</button>
+        <button type="button" class="mode-nav-btn" data-mode="live" aria-current="page" data-i18n="nav.live">AUTO</button>
         <button type="button" class="mode-nav-btn" data-mode="show" data-i18n="nav.show">SHOW</button>
         <button type="button" class="mode-nav-btn" data-mode="editor" data-i18n="nav.editor">EDITOR</button>
         <button type="button" class="mode-nav-btn" data-mode="setup" data-i18n="nav.setup">SETUP</button>
@@ -68,7 +68,7 @@
           <button type="button" class="btn-sm" id="deskFreezeBtn" aria-pressed="false" title="Bewegungen einfrieren">FREEZE</button>
         </div>
         <div class="row-inline" style="gap:8px">
-          <button type="button" class="btn-sm" id="deskLoadConcertRigBtn" data-i18n="show.load_concert_rig" title="Wolfmix Konzert-Patch (4× UP-B200M, 2× DMH 300, Co6 Flood, 6× Dimmer) laden">Konzert-Patch</button>
+          <select id="deskRigSelect" class="rig-select" style="max-width:220px" aria-label="Aktives Rig wählen"></select>
           <span class="badge-mono" id="deskStatusBadge">STANDBY</span>
         </div>
       </div>
@@ -217,7 +217,7 @@
         <div class="desk-fader-grid" id="deskGroupFaders"></div>
         <div class="desk-dimmer-section" id="deskDimmerSection" hidden>
           <div class="desk-subhead">
-            <span data-i18n="show.dimmers_label">Einzel-Dimmer (Frontlicht / Gruppe D)</span>
+            <span data-i18n="show.dimmers_label">Einzel-Dimmer (1-Kanal)</span>
             <div class="row-inline">
               <button type="button" class="btn-sm" id="deskDimmersAll0Btn">Alle 0%</button>
               <button type="button" class="btn-sm" id="deskDimmersAll70Btn">Alle 70%</button>
@@ -228,10 +228,10 @@
         </div>
       </div>
 
-      <!-- Concert Scenes / Cues with Crossfade (SHOW mode only) -->
+      <!-- Scenes / Cues with Crossfade (SHOW mode only) -->
       <div class="card show-only-block">
         <div class="card-header" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
-          <h2 class="card-title" data-i18n="show.scenes_title">Konzert-Szenen (Cues)</h2>
+          <h2 class="card-title" data-i18n="show.scenes_title">Szenen / Cues</h2>
           <div class="row-inline" style="gap:4px">
             <span style="font-size:11px;color:var(--text-dim)" data-i18n="show.fade_label">Fade:</span>
             <button type="button" class="btn-sm desk-fade-btn" data-fade="0">0s</button>
@@ -245,12 +245,16 @@
         <div class="desk-scene-grid" id="deskSceneGrid"></div>
         <div class="row-inline" style="margin-top:10px;justify-content:space-between;flex-wrap:wrap;gap:8px">
           <div class="row-inline" style="flex:1;min-width:180px">
-            <input type="text" id="deskSceneNameInput" style="flex:1" data-i18n-placeholder="show.scene_name_ph" placeholder="Neue Szene benennen (z. B. Zugabe)...">
+            <input type="text" id="deskSceneNameInput" style="flex:1" data-i18n-placeholder="show.scene_name_ph" placeholder="Neue Szene benennen (z. B. Intro, Song 1, Solo)...">
             <button type="button" class="btn-primary btn-sm" id="deskSaveSceneBtn" data-i18n="show.save_scene">+ Speichern</button>
           </div>
-          <div class="row-inline">
-            <button type="button" class="btn-sm" id="deskOverwriteSceneBtn" data-i18n="show.overwrite_scene">Aktive überschreiben</button>
+          <div class="row-inline" style="flex-wrap:wrap;gap:4px">
+            <button type="button" class="btn-sm" id="deskMoveSceneLeftBtn" title="Aktive Szene nach links verschieben">◀</button>
+            <button type="button" class="btn-sm" id="deskMoveSceneRightBtn" title="Aktive Szene nach rechts verschieben">▶</button>
+            <button type="button" class="btn-sm" id="deskRenameSceneBtn" data-i18n="show.rename_scene">Umbenennen</button>
+            <button type="button" class="btn-sm" id="deskOverwriteSceneBtn" data-i18n="show.overwrite_scene">Überschreiben</button>
             <button type="button" class="btn-sm btn-danger-subtle" id="deskDeleteSceneBtn" data-i18n="show.delete_scene">Löschen</button>
+            <button type="button" class="btn-sm" id="deskResetScenesBtn" data-i18n="show.reset_scenes" title="Standard-Szenen wiederherstellen">Reset</button>
           </div>
         </div>
       </div>
@@ -666,6 +670,16 @@
                     <option value="wash">Wash / PAR</option>
                     <option value="bars">LED-Bar</option>
                     <option value="strobe">Strobo / Blinder</option>
+                  </select>
+                </label>
+                <label class="inspector-field">
+                  <span data-i18n="insp.desk_group">Lichtpult-Gruppe</span>
+                  <select id="inspDeskGroup">
+                    <option value="">Auto (nach Typ)</option>
+                    <option value="A">Gruppe A</option>
+                    <option value="B">Gruppe B</option>
+                    <option value="C">Gruppe C</option>
+                    <option value="D">Gruppe D</option>
                   </select>
                 </label>
                 <label class="inspector-field">

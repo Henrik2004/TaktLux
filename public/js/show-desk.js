@@ -435,18 +435,43 @@ export class ConcertShowDesk {
   captureScene(name, fixtures = [], existingId = null) {
     this.syncFixtures(fixtures);
     const snap = {};
+    const byGroup = {};
     for (const fx of fixtures) {
       const st = this.getFixtureState(fx);
-      snap[fx.id] = {
+      const copy = {
         ...st,
         col: [...st.col],
         rawOverrides: { ...(st.rawOverrides || {}) },
       };
+      snap[fx.id] = copy;
+      const g = getFixtureDeskGroup(fx);
+      if (!byGroup[g]) {
+        byGroup[g] = {
+          dimmer: copy.dimmer,
+          col: [...copy.col],
+          white: copy.white,
+          pan: copy.pan,
+          tilt: copy.tilt,
+          strobe: copy.strobe,
+          moveFx: copy.moveFx,
+          fxSpeed: copy.fxSpeed,
+          fxSize: copy.fxSize,
+          fxSpread: copy.fxSpread,
+          zoom: copy.zoom,
+          focus: copy.focus,
+          frost: copy.frost,
+          prism: copy.prism,
+          prismRot: copy.prismRot,
+          gobo: copy.gobo,
+          cto: copy.cto,
+        };
+      }
     }
     return {
       id: existingId || `sc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       name: String(name || 'Szene').trim().slice(0, 32) || 'Szene',
       groupMasters: { ...this.groupMasters },
+      byGroup,
       fixtures: snap,
     };
   }
@@ -465,6 +490,28 @@ export class ConcertShowDesk {
     this.scenes[idx] = sc;
     this.activeSceneId = sc.id;
     return sc;
+  }
+
+  renameScene(sceneId, newName) {
+    const sc = this.scenes.find(s => s.id === sceneId);
+    const clean = String(newName || '').trim().slice(0, 32);
+    if (!sc || !clean) return null;
+    sc.name = clean;
+    return sc;
+  }
+
+  moveScene(sceneId, delta) {
+    const idx = this.scenes.findIndex(s => s.id === sceneId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= this.scenes.length) return false;
+    const [item] = this.scenes.splice(idx, 1);
+    this.scenes.splice(nextIdx, 0, item);
+    return true;
+  }
+
+  resetDefaultScenes() {
+    this.scenes = DEFAULT_CONCERT_SCENES.map(s => JSON.parse(JSON.stringify(s)));
+    this.activeSceneId = null;
   }
 
   deleteScene(sceneId) {

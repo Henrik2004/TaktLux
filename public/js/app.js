@@ -1190,11 +1190,10 @@ function handleRemoteCmd(msg) {
       }
       break;
     }
-    case 'desk_load_concert_rig': {
-      lastControlMode = 'show';
-      if (appMode === 'live') setAppMode('show', true);
-      loadWolfmixConcertRig(false);
-      pushSyncState(true);
+    case 'desk_select_rig': {
+      if (typeof msg.preset === 'string' && msg.preset) {
+        applyRigPresetSelection(msg.preset);
+      }
       break;
     }
     default:
@@ -1367,7 +1366,11 @@ const BUILTIN_PRESETS = [
 ];
 
 function rebuildRigPresetOptions() {
-  const selects = [document.getElementById('rigPresetSelect'), document.getElementById('edRigPresetSelect')];
+  const selects = [
+    document.getElementById('rigPresetSelect'),
+    document.getElementById('edRigPresetSelect'),
+    document.getElementById('deskRigSelect'),
+  ];
   const savedNames = Object.keys(appConfig?.savedRigs || {});
   for (const sel of selects) {
     if (!sel) continue;
@@ -1398,8 +1401,10 @@ function rebuildRigPresetOptions() {
 function syncRigPresetValue(val) {
   const s1 = document.getElementById('rigPresetSelect');
   const s2 = document.getElementById('edRigPresetSelect');
+  const s3 = document.getElementById('deskRigSelect');
   if (s1) s1.value = val;
   if (s2) s2.value = val;
+  if (s3) s3.value = val;
   updateDeleteRigBtn();
 }
 
@@ -1816,6 +1821,7 @@ function renderFixtureInspector() {
   document.getElementById('inspProfile').value = profileMap[fx.profileId] ? fx.profileId : Object.keys(profileMap)[0];
   document.getElementById('inspVisualType').value = String(fx.t ?? 0);
   document.getElementById('inspGroup').value = fx.group || 'wash';
+  document.getElementById('inspDeskGroup').value = fx.deskGroup || '';
   document.getElementById('inspDmxEn').checked = Boolean(fx.dmxEnabled);
   document.getElementById('inspUniverse').value = fx.universe || 0;
   document.getElementById('inspAddr').value = fx.addr || 1;
@@ -1864,6 +1870,7 @@ function updateSelectedFromInspector(sourceEl = null) {
   } else {
     fx.t = Number(document.getElementById('inspVisualType').value) || 0;
     fx.group = document.getElementById('inspGroup').value;
+    fx.deskGroup = document.getElementById('inspDeskGroup').value || '';
   }
   fx.dmxEnabled = document.getElementById('inspDmxEn').checked;
   fx.universe = Math.max(0, Math.min(15, Number(document.getElementById('inspUniverse').value) || 0));
@@ -1921,7 +1928,7 @@ function updateSelectedFromInspector(sourceEl = null) {
 }
 
 for (const id of [
-  'inspName', 'inspProfile', 'inspVisualType', 'inspGroup', 'inspDmxEn', 'inspUniverse',
+  'inspName', 'inspProfile', 'inspVisualType', 'inspGroup', 'inspDeskGroup', 'inspDmxEn', 'inspUniverse',
   'inspAddr', 'inspPosX', 'inspPosY', 'inspAngleRange', 'inspAngleNum',
   'inspColorRole', 'inspPanHome', 'inspPanSpan', 'inspPanMin', 'inspPanMax', 'inspTiltMin', 'inspTiltMax',
   'inspDimLimit', 'inspInvPan', 'inspInvTilt',
@@ -3169,9 +3176,12 @@ function applyRigPresetSelection(val) {
   renderFixtureInspector();
   renderUnifiedDmxList();
   updateEditorToolbarState();
+  showDesk.syncFixtures(engine.fixtures);
+  if (appMode === 'show') renderShowDeskAll();
   persistRig(true);
   persistShowConfig();
   sendRigUpdate();
+  pushSyncState(true);
 }
 
 function saveCurrentRigPrompt() {
@@ -3216,6 +3226,14 @@ function deleteSavedRig() {
 
 document.getElementById('rigPresetSelect').addEventListener('change', (e) => applyRigPresetSelection(e.target.value));
 document.getElementById('edRigPresetSelect').addEventListener('change', (e) => applyRigPresetSelection(e.target.value));
+document.getElementById('deskRigSelect').addEventListener('change', (e) => {
+  const val = e.target.value;
+  if (isRemoteSyncMode()) {
+    sendRemoteCmd('desk_select_rig', { preset: val });
+  } else {
+    applyRigPresetSelection(val);
+  }
+});
 document.getElementById('saveRigBtn').addEventListener('click', saveCurrentRigPrompt);
 document.getElementById('edSaveRigBtn').addEventListener('click', saveCurrentRigPrompt);
 document.getElementById('deleteRigBtn').addEventListener('click', deleteSavedRig);
@@ -3852,26 +3870,20 @@ function triggerDeskRecallScene(sc) {
   showToast(`Szene: ${sc.name} (${showDesk.fadeTime}s Fade)`);
 }
 
-function loadWolfmixConcertRig(fromUi = true) {
-  if (fromUi && isRemoteSyncMode()) {
-    sendRemoteCmd('desk_load_concert_rig');
-    showToast('Konzert-Patch wird am PC geladen...');
-    return;
-  }
-  const savedName = 'Konzert-Setup (Wolfmix Patch)';
-  const src = appConfig?.savedRigs?.[savedName] || buildPresetRig('concert_wolfmix');
-  engine.fixtures = src.map((f, i) => normalizeFixtureInstance(f, i, profileMap));
-  engine.settings.preset = appConfig?.savedRigs?.[savedName] ? `saved:${savedName}` : 'concert_wolfmix';
-  engine.act.fill(1);
-  persistRig(true);
-  sendRigUpdate();
-  showDesk.syncFixtures(engine.fixtures);
-  showDesk.recallScene('sc_einlass', engine.fixtures, 0);
-  renderShowDeskAll();
-  if (fromUi) {
-    pushSyncState(true);
-    showToast('Konzert-Patch geladen: 4× UP-B200M, 2× DMH 300, Co6 Flood, 6× Dimmer');
-  }
+function isSingleChannelDimmer(fx) {
+  const prof = profileMap[fx?.profileId];
+  if (!prof || !Array.isArray(prof.channels) || prof.channels.length !== 1) return false;
+  const r = prof.channels[0]?.role;
+  return r === 'dimmer' || r === 'halogen_dim';
+}
+
+function summarizeDeskGroupLabel(fixturesInGroup) {
+  if (!fixturesInGroup.length) return 'Leer (0)';
+  const firstProf = profileMap[fixturesInGroup[0].profileId];
+  const rawName = String(firstProf?.name || fixturesInGroup[0].name || 'Lampen').split('(')[0].trim();
+  const short = rawName.length > 12 ? rawName.slice(0, 12).trim() + '…' : rawName;
+  const uniqueProfs = new Set(fixturesInGroup.map(f => f.profileId));
+  return uniqueProfs.size === 1 ? `${short} (${fixturesInGroup.length})` : `Mix (${fixturesInGroup.length})`;
 }
 
 function syncDeskActionButtons() {
@@ -3918,11 +3930,10 @@ function renderDeskGroupFaders() {
     rigLbl.textContent = `${presetName || 'Rig'} · ${engine.fixtures.length} Lampen`;
   }
 
-  const grpCounts = { A: 0, B: 0, C: 0, D: 0 };
-  const grpLabels = { A: 'Beams', B: 'Spots/DMH', C: 'Flood/Wash', D: 'Dimmer/FX' };
+  const grpBuckets = { A: [], B: [], C: [], D: [] };
   for (const fx of engine.fixtures) {
     const g = getFixtureDeskGroup(fx);
-    if (grpCounts[g] !== undefined) grpCounts[g]++;
+    if (grpBuckets[g]) grpBuckets[g].push(fx);
   }
 
   box.innerHTML = '';
@@ -3933,7 +3944,7 @@ function renderDeskGroupFaders() {
   const mPct = Math.round(showDesk.grandMaster * 100);
   mStrip.innerHTML = `
     <div class="desk-fader-title">MASTER</div>
-    <div class="desk-fader-sub">Alle</div>
+    <div class="desk-fader-sub">Alle (${engine.fixtures.length})</div>
     <input type="range" class="desk-fader-range" min="0" max="100" value="${mPct}" aria-label="Grand Master">
     <div class="desk-fader-val">${mPct}%</div>
   `;
@@ -3946,14 +3957,15 @@ function renderDeskGroupFaders() {
   });
   box.appendChild(mStrip);
 
-  // Groups A, B, C, D Strips
+  // Groups A, B, C, D Strips (dynamic labels derived from active rig!)
   for (const g of ['A', 'B', 'C', 'D']) {
     const strip = document.createElement('div');
     strip.className = 'desk-fader-strip' + (showDesk.groupMutes[g] ? ' muted' : '');
     const pct = Math.round((showDesk.groupMasters[g] ?? 1) * 100);
+    const subLabel = summarizeDeskGroupLabel(grpBuckets[g]);
     strip.innerHTML = `
       <div class="desk-fader-title">Gruppe ${g}</div>
-      <div class="desk-fader-sub">${grpLabels[g]} (${grpCounts[g]})</div>
+      <div class="desk-fader-sub" title="${subLabel}">${subLabel}</div>
       <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="Gruppe ${g} Master">
       <div class="desk-fader-val">${pct}%</div>
       <div class="desk-fader-btns">
@@ -3993,18 +4005,19 @@ function renderDeskGroupFaders() {
     box.appendChild(strip);
   }
 
-  // Individual 1-Channel Dimmer Bank (Group D / Single-Channel Dimmers)
-  const dimmers = engine.fixtures.filter(f => f.profileId === 'dimmer_1ch' || getFixtureDeskGroup(f) === 'D');
+  // Dynamic 1-Channel Dimmer Bank (auto-detects ANY 1-channel dimmer/halogen fixture in ANY rig!)
+  const dimmers = engine.fixtures.filter(isSingleChannelDimmer);
   if (dimSec && dimBank) {
     dimSec.hidden = dimmers.length === 0;
     dimBank.innerHTML = '';
     dimmers.forEach((fx, idx) => {
       const st = showDesk.getFixtureState(fx);
       const pct = Math.round((st.dimmer ?? 0) * 100);
+      const shortTitle = String(fx.name || `Ch ${idx + 1}`).split('(')[0].trim().slice(0, 12);
       const cell = document.createElement('div');
       cell.className = 'desk-fader-strip';
       cell.innerHTML = `
-        <div class="desk-fader-title" title="${fx.name}">Dim ${idx + 1}</div>
+        <div class="desk-fader-title" title="${fx.name}">${shortTitle}</div>
         <div class="desk-fader-sub">DMX ${fx.addr}</div>
         <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="${fx.name}">
         <div class="desk-fader-val">${pct}%</div>
@@ -4352,13 +4365,10 @@ function renderShowDeskAll() {
   bindHold('deskBlinderBtn', 'holdBlinder');
   bindHold('deskStrobeBtn', 'holdStrobe');
 
-  // 1-Click Wolfmix Concert Patch Loader
-  document.getElementById('deskLoadConcertRigBtn')?.addEventListener('click', () => loadWolfmixConcertRig(true));
-
-  // Dimmer Bank quick buttons
+  // Dimmer Bank quick buttons (works for any 1-channel dimmers in active rig)
   const setAllDimmers = (val) => {
     engine.fixtures
-      .filter(f => f.profileId === 'dimmer_1ch' || getFixtureDeskGroup(f) === 'D')
+      .filter(isSingleChannelDimmer)
       .forEach((f) => { showDesk.getFixtureState(f).dimmer = val; });
     renderDeskGroupFaders();
     updateDeskFixtureTileVisuals();
@@ -4547,7 +4557,7 @@ function renderShowDeskAll() {
     triggerDeskReleaseScene();
   });
 
-  // Scene Management (Save, Overwrite, Delete)
+  // Scene Management (Save, Reorder, Rename, Overwrite, Delete, Reset)
   document.getElementById('deskSaveSceneBtn')?.addEventListener('click', () => {
     const inp = document.getElementById('deskSceneNameInput');
     const name = (inp?.value || '').trim() || `Szene ${showDesk.scenes.length + 1}`;
@@ -4556,6 +4566,35 @@ function renderShowDeskAll() {
     persistConcertScenes();
     renderDeskScenes();
     showToast(`Szene „${sc.name}“ gespeichert`);
+  });
+
+  document.getElementById('deskMoveSceneLeftBtn')?.addEventListener('click', () => {
+    if (!showDesk.activeSceneId) { showToast('Bitte zuerst eine Szene auswählen'); return; }
+    if (showDesk.moveScene(showDesk.activeSceneId, -1)) {
+      persistConcertScenes();
+      renderDeskScenes();
+    }
+  });
+
+  document.getElementById('deskMoveSceneRightBtn')?.addEventListener('click', () => {
+    if (!showDesk.activeSceneId) { showToast('Bitte zuerst eine Szene auswählen'); return; }
+    if (showDesk.moveScene(showDesk.activeSceneId, 1)) {
+      persistConcertScenes();
+      renderDeskScenes();
+    }
+  });
+
+  document.getElementById('deskRenameSceneBtn')?.addEventListener('click', () => {
+    if (!showDesk.activeSceneId) { showToast('Bitte zuerst eine Szene auswählen'); return; }
+    const cur = showDesk.scenes.find(s => s.id === showDesk.activeSceneId);
+    const nextName = window.prompt('Neuer Szenen-Name:', cur?.name || '');
+    if (!nextName || !nextName.trim()) return;
+    const sc = showDesk.renameScene(showDesk.activeSceneId, nextName);
+    if (sc) {
+      persistConcertScenes();
+      renderDeskScenes();
+      showToast(`Szene umbenannt in „${sc.name}“`);
+    }
   });
 
   document.getElementById('deskOverwriteSceneBtn')?.addEventListener('click', () => {
@@ -4581,6 +4620,14 @@ function renderShowDeskAll() {
     persistConcertScenes();
     renderDeskScenes();
     showToast(`Szene „${sc?.name || ''}“ gelöscht`);
+  });
+
+  document.getElementById('deskResetScenesBtn')?.addEventListener('click', () => {
+    if (!window.confirm('Alle Szenen auf die 8 Standard-Vorlagen zurücksetzen?')) return;
+    showDesk.resetDefaultScenes();
+    persistConcertScenes();
+    renderDeskScenes();
+    showToast('Standard-Szenen wiederhergestellt');
   });
 })();
 
