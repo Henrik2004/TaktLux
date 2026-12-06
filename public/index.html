@@ -58,7 +58,7 @@
   <main class="workspace" id="workspace" data-mode="live">
     <!-- LEFT COLUMN: Big Stage Monitor (shared cleanly by LIVE, SHOW & EDITOR) -->
     <section class="stage-col">
-      <!-- Concert Desk Action Bar (SHOW mode only) -->
+      <!-- Lighting Desk Action Bar (SHOW mode only) -->
       <div class="card show-only-block desk-action-bar">
         <div class="row-inline" style="flex-wrap:wrap;gap:8px;flex:1">
           <button type="button" class="btn-run" id="deskDmxLiveBtn" aria-pressed="false" data-i18n="show.dmx_live">▶ DMX LIVE</button>
@@ -208,7 +208,7 @@
         </div>
       </div>
 
-      <!-- Concert Fader Bank: Grand Master + Groups A/B/C/D + 6ch Dimmer Pack (SHOW mode only) -->
+      <!-- Lighting Desk Fader Bank: Grand Master + Groups A/B/C/D + Single-Channel Dimmers (SHOW mode only) -->
       <div class="card show-only-block">
         <div class="card-header" style="margin-bottom:8px">
           <h2 class="card-title" data-i18n="show.faders_title">Lichtpult — Master, Gruppen &amp; Dimmer</h2>
@@ -219,9 +219,9 @@
           <div class="desk-subhead">
             <span data-i18n="show.dimmers_label">Einzel-Dimmer (1-Kanal)</span>
             <div class="row-inline">
-              <button type="button" class="btn-sm" id="deskDimmersAll0Btn">Alle 0%</button>
-              <button type="button" class="btn-sm" id="deskDimmersAll70Btn">Alle 70%</button>
-              <button type="button" class="btn-sm" id="deskDimmersAll100Btn">Alle 100%</button>
+              <button type="button" class="btn-sm" id="deskDimmersAll0Btn" data-i18n="show.dim_all_0">Alle 0%</button>
+              <button type="button" class="btn-sm" id="deskDimmersAll70Btn" data-i18n="show.dim_all_70">Alle 70%</button>
+              <button type="button" class="btn-sm" id="deskDimmersAll100Btn" data-i18n="show.dim_all_100">Alle 100%</button>
             </div>
           </div>
           <div class="desk-dimmer-bank" id="deskDimmerBank"></div>
@@ -261,7 +261,7 @@
     </section>
 
     <!-- RIGHT COLUMN (SHOW MODE): Fixture Selector + Lichtpult Programmer -->
-    <aside class="show-panel-col" aria-label="Konzert-Lichtpult Programmer">
+    <aside class="show-panel-col" aria-label="Lichtpult Programmer">
       <!-- 1. Selection Card: Groups, Types & Individual Fixtures -->
       <div class="card">
         <div class="card-header" style="margin-bottom:8px">
@@ -270,14 +270,14 @@
         </div>
 
         <div class="desk-chip-row" id="deskQuickSelectRow">
-          <button type="button" class="cat-chip" data-desksel="all">Alle</button>
-          <button type="button" class="cat-chip" data-desksel="grp:A">Gruppe A</button>
-          <button type="button" class="cat-chip" data-desksel="grp:B">Gruppe B</button>
-          <button type="button" class="cat-chip" data-desksel="grp:C">Gruppe C</button>
-          <button type="button" class="cat-chip" data-desksel="grp:D">Gruppe D</button>
-          <button type="button" class="cat-chip" data-desksel="odd">Ungerade</button>
-          <button type="button" class="cat-chip" data-desksel="even">Gerade</button>
-          <button type="button" class="cat-chip" data-desksel="none">Keine</button>
+          <button type="button" class="cat-chip" data-desksel="all" data-i18n="show.sel_all">Alle</button>
+          <button type="button" class="cat-chip" data-desksel="grp:A" data-i18n="show.sel_grp_a">Gruppe A</button>
+          <button type="button" class="cat-chip" data-desksel="grp:B" data-i18n="show.sel_grp_b">Gruppe B</button>
+          <button type="button" class="cat-chip" data-desksel="grp:C" data-i18n="show.sel_grp_c">Gruppe C</button>
+          <button type="button" class="cat-chip" data-desksel="grp:D" data-i18n="show.sel_grp_d">Gruppe D</button>
+          <button type="button" class="cat-chip" data-desksel="odd" data-i18n="show.sel_odd">Ungerade</button>
+          <button type="button" class="cat-chip" data-desksel="even" data-i18n="show.sel_even">Gerade</button>
+          <button type="button" class="cat-chip" data-desksel="none" data-i18n="show.sel_none">Keine</button>
         </div>
 
         <div class="desk-chip-row" id="deskTypeChips" style="margin-top:6px"></div>
@@ -324,23 +324,23 @@
             <div class="desk-swatches" id="deskColorSwatches"></div>
 
             <div class="row-inline" style="gap:8px;align-items:center">
-              <label style="font-size:12px;color:var(--text-dim)" for="deskColorPicker">Freie Farbe:</label>
+              <label style="font-size:12px;color:var(--text-dim)" for="deskColorPicker" data-i18n="show.free_color">Freie Farbe:</label>
               <input type="color" id="deskColorPicker" value="#ffffff" style="width:42px;height:30px;padding:2px;cursor:pointer">
               <button type="button" class="btn-sm" id="deskColorWheelAutoBtn" style="margin-left:auto" title="Farbrad wieder automatisch an Farbe koppeln">Farbrad: Auto</button>
             </div>
 
             <label class="slider-row">
-              <span>Weiß / W-LED</span>
+              <span data-i18n="show.white_led">Weiß / W-LED</span>
               <input type="range" id="deskWhiteSlider" min="0" max="100" value="0">
               <output id="deskWhiteOut">Auto</output>
             </label>
             <label class="slider-row">
-              <span>CTO (Warm)</span>
+              <span data-i18n="show.cto_warm">CTO (Warm)</span>
               <input type="range" id="deskCtoSlider" min="0" max="255" value="0">
               <output id="deskCtoOut">0</output>
             </label>
             <label class="slider-row">
-              <span>Farbrad (Slot)</span>
+              <span data-i18n="show.color_wheel">Farbrad (Slot)</span>
               <input type="range" id="deskColorWheelSlider" min="0" max="255" value="0">
               <output id="deskColorWheelOut">Auto</output>
             </label>
@@ -372,27 +372,27 @@
             </div>
 
             <label class="row-inline" style="font-size:13px">
-              <span style="color:var(--text-dim);min-width:110px">Bewegungs-FX:</span>
+              <span style="color:var(--text-dim);min-width:110px" data-i18n="show.move_fx">Bewegungs-FX:</span>
               <select id="deskMoveFxSelect" style="flex:1" aria-label="Bewegungs-Effekt"></select>
             </label>
             <label class="slider-row">
-              <span>FX Tempo</span>
+              <span data-i18n="show.fx_speed">FX Tempo</span>
               <input type="range" id="deskFxSpeedSlider" min="5" max="200" value="45">
               <output id="deskFxSpeedOut">45%</output>
             </label>
             <label class="slider-row">
-              <span>FX Größe</span>
+              <span data-i18n="show.fx_size">FX Größe</span>
               <input type="range" id="deskFxSizeSlider" min="0" max="100" value="30">
               <output id="deskFxSizeOut">30%</output>
             </label>
             <label class="slider-row">
-              <span>Versatz (Fan)</span>
+              <span data-i18n="show.fx_spread">Versatz (Fan)</span>
               <input type="range" id="deskFxSpreadSlider" min="0" max="100" value="25">
               <output id="deskFxSpreadOut">25%</output>
             </label>
             <label class="chk-row" style="font-size:12px">
               <input type="checkbox" id="deskBeatSyncChk">
-              <span>FX-Tempo an BPM koppeln</span>
+              <span data-i18n="show.beat_sync">FX-Tempo an BPM koppeln</span>
             </label>
           </div>
         </div>
@@ -457,9 +457,9 @@
         <div class="desk-prog-pane" id="desktab-raw">
           <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
             <strong id="deskRawFixtureTitle" style="font-size:13px">Lampe wählen</strong>
-            <button type="button" class="btn-sm" id="deskClearRawBtn">Overrides löschen</button>
+            <button type="button" class="btn-sm" id="deskClearRawBtn" data-i18n="show.clear_raw">Overrides löschen</button>
           </div>
-          <div class="hint-box" style="margin-bottom:8px;font-size:11px">
+          <div class="hint-box" style="margin-bottom:8px;font-size:11px" data-i18n="show.raw_hint">
             Direkter Zugriff auf jeden einzelnen DMX-Kanal der markierten Lampe — ideal für Lamp-On, Sonder-Modi oder schnelle Kanal-Korrektur beim Soundcheck.
           </div>
           <div class="desk-raw-list" id="deskRawChannelList"></div>
@@ -907,9 +907,9 @@
           </div>
           <div class="row-inline" style="margin-bottom:12px">
             <select id="rigPresetSelect" style="flex:1" aria-label="Bühnen-Preset">
-              <option value="concert_wolfmix">Konzert-Setup (Wolfmix Patch)</option>
-              <option value="mobile_dj">Mobile DJ-Rig (4× Wash MH + KLS + Blinder)</option>
               <option value="festival">Festival-Mainstage (Voll-Rig)</option>
+              <option value="mobile_dj">Mobile DJ-Rig (4× Wash MH + KLS + Blinder)</option>
+              <option value="live_stage">Live-Bühne / Show-Rig (4× Beam, 2× Spot, 2× Wash, 4× Dimmer)</option>
               <option value="club">Club-Setup</option>
               <option value="warehouse">Warehouse Techno (LED-Bars &amp; Strobos)</option>
               <option value="laser">Beam &amp; Lasershow</option>
@@ -1083,8 +1083,13 @@
       </div>
 
       <div class="guide-card">
+        <h2>SHOW-Modus (Manuelles Live-Lichtpult)</h2>
+        <p>Wechsle oben auf <strong>SHOW</strong> für direkte Pult-Steuerung beliebiger Rigs: <strong>Master &amp; Gruppen A–D</strong>, automatische Einzel-Dimmer, Fixture-Auswahl, Farben/CMY/CTO, Pan/Tilt XY-Pad, Bewegungs-FX, Optik, <strong>DMX Raw Overrides</strong> sowie speicherbare <strong>Szenen mit Crossfade (0s–5s)</strong> — vollständig synchron mit der WLAN-Fernsteuerung.</p>
+      </div>
+
+      <div class="guide-card">
         <h2>Rig &amp; Fixture Editor (1:1 Bühne = DMX)</h2>
-        <p>Wechsle oben links auf <strong>EDITOR</strong>: Wähle rechts in der <em>Bibliothek</em> ein Fixture (ziehen auf die Bühne oder <em>+ Hinzufügen</em>), schiebe und drehe es direkt auf der Bühne und stelle im <em>Inspector</em> DMX-Adresse, Profil und Limits ein.</p>
+        <p>Wechsle oben links auf <strong>EDITOR</strong>: Wähle rechts in der <em>Bibliothek</em> ein Fixture (ziehen auf die Bühne oder <em>+ Hinzufügen</em>), durchsuche die <strong>Open Fixture Library (online)</strong> oder importiere <code>.json</code> / <code>.qxf</code> Dateien und stelle im <em>Inspector</em> DMX-Adresse, Profil und Limits ein.</p>
       </div>
 
       <div class="guide-card">

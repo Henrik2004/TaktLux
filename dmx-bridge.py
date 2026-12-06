@@ -1,6 +1,6 @@
 """
 Cross-Platform USB-DMX Bridge for TaktLux.
-  - Windows: Zero-dependency Win32 kernel32.dll serial driver (no pip packages required)
+  - Windows: Zero-dependency native FTDI D2XX (ftd2xx.dll) + Win32 kernel32.dll fallback (no pip packages required)
   - macOS / Linux: POSIX port scan (/dev/cu.usbserial*, /dev/ttyUSB*, /dev/ttyACM*) + pyserial backend
 
 Supports:
@@ -34,6 +34,73 @@ if IS_WINDOWS:
     ONESTOPBIT = 0
     TWOSTOPBITS = 2
     CLRRTS = 4
+    CLRDTR = 6
+    PURGE_TXABORT = 0x0001
+    PURGE_RXABORT = 0x0002
+    PURGE_TXCLEAR = 0x0004
+    PURGE_RXCLEAR = 0x0008
+    THREAD_PRIORITY_HIGHEST = 2
+
+    try:
+        winmm = ctypes.WinDLL("winmm")
+        winmm.timeBeginPeriod.argtypes = [wintypes.UINT]
+        winmm.timeEndPeriod.argtypes = [wintypes.UINT]
+    except Exception:
+        winmm = None
+
+    try:
+        ftd2xx = ctypes.WinDLL("ftd2xx")
+        ftd2xx.FT_CreateDeviceInfoList.argtypes = [ctypes.POINTER(ctypes.c_ulong)]
+        ftd2xx.FT_CreateDeviceInfoList.restype = ctypes.c_ulong
+        ftd2xx.FT_Open.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+        ftd2xx.FT_Open.restype = ctypes.c_ulong
+        ftd2xx.FT_Close.argtypes = [ctypes.c_void_p]
+        ftd2xx.FT_Close.restype = ctypes.c_ulong
+        ftd2xx.FT_GetComPortNumber.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_long)]
+        ftd2xx.FT_GetComPortNumber.restype = ctypes.c_ulong
+        ftd2xx.FT_ResetDevice.argtypes = [ctypes.c_void_p]
+        ftd2xx.FT_ResetDevice.restype = ctypes.c_ulong
+        ftd2xx.FT_SetDivisor.argtypes = [ctypes.c_void_p, ctypes.c_ushort]
+        ftd2xx.FT_SetDivisor.restype = ctypes.c_ulong
+        ftd2xx.FT_SetBaudRate.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        ftd2xx.FT_SetBaudRate.restype = ctypes.c_ulong
+        ftd2xx.FT_SetDataCharacteristics.argtypes = [
+            ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte,
+        ]
+        ftd2xx.FT_SetDataCharacteristics.restype = ctypes.c_ulong
+        ftd2xx.FT_SetFlowControl.argtypes = [
+            ctypes.c_void_p, ctypes.c_ushort, ctypes.c_ubyte, ctypes.c_ubyte,
+        ]
+        ftd2xx.FT_SetFlowControl.restype = ctypes.c_ulong
+        ftd2xx.FT_SetChars.argtypes = [
+            ctypes.c_void_p, ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte, ctypes.c_ubyte,
+        ]
+        ftd2xx.FT_SetChars.restype = ctypes.c_ulong
+        ftd2xx.FT_SetLatencyTimer.argtypes = [ctypes.c_void_p, ctypes.c_ubyte]
+        ftd2xx.FT_SetLatencyTimer.restype = ctypes.c_ulong
+        ftd2xx.FT_SetTimeouts.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        ftd2xx.FT_SetTimeouts.restype = ctypes.c_ulong
+        ftd2xx.FT_ClrRts.argtypes = [ctypes.c_void_p]
+        ftd2xx.FT_ClrRts.restype = ctypes.c_ulong
+        ftd2xx.FT_Purge.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        ftd2xx.FT_Purge.restype = ctypes.c_ulong
+        ftd2xx.FT_SetBreakOn.argtypes = [ctypes.c_void_p]
+        ftd2xx.FT_SetBreakOn.restype = ctypes.c_ulong
+        ftd2xx.FT_SetBreakOff.argtypes = [ctypes.c_void_p]
+        ftd2xx.FT_SetBreakOff.restype = ctypes.c_ulong
+        ftd2xx.FT_Write.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+        ]
+        ftd2xx.FT_Write.restype = ctypes.c_ulong
+        ftd2xx.FT_GetStatus.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong),
+        ]
+        ftd2xx.FT_GetStatus.restype = ctypes.c_ulong
+    except Exception:
+        ftd2xx = None
 
     class DCB(ctypes.Structure):
         _fields_ = [
@@ -72,6 +139,8 @@ if IS_WINDOWS:
     kernel32.GetCommState.argtypes = [wintypes.HANDLE, ctypes.POINTER(DCB)]
     kernel32.SetCommState.argtypes = [wintypes.HANDLE, ctypes.POINTER(DCB)]
     kernel32.SetCommTimeouts.argtypes = [wintypes.HANDLE, ctypes.POINTER(COMMTIMEOUTS)]
+    kernel32.SetupComm.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD]
+    kernel32.PurgeComm.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel32.SetCommBreak.argtypes = [wintypes.HANDLE]
     kernel32.ClearCommBreak.argtypes = [wintypes.HANDLE]
     kernel32.EscapeCommFunction.argtypes = [wintypes.HANDLE, wintypes.DWORD]
@@ -79,6 +148,9 @@ if IS_WINDOWS:
         wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
         ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
     ]
+    kernel32.GetCurrentThread.restype = wintypes.HANDLE
+    kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+    kernel32.SetThreadPriority.restype = wintypes.BOOL
     kernel32.QueryDosDeviceW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
     kernel32.QueryDosDeviceW.restype = wintypes.DWORD
 else:
@@ -143,10 +215,18 @@ def build_enttec_pro_packet(data_512):
     )
 
 
+def _busy_wait_us(microseconds):
+    """High-precision sub-millisecond busy-wait for DMX512-A BREAK & MAB timing."""
+    target = time.perf_counter() + (microseconds / 1_000_000.0)
+    while time.perf_counter() < target:
+        pass
+
+
 class DMXBridge:
     def __init__(self):
         self.lock = threading.Lock()
-        self.handle = None  # Win32 HANDLE or pyserial Serial instance
+        self.handle = None  # Win32 HANDLE, FTDI D2XX handle, or pyserial Serial instance
+        self.backend = None  # "ftd2xx", "win32", or "posix"
         self.port = None
         self.protocol = "open_dmx"
         self.universe = bytearray(512)
@@ -160,13 +240,16 @@ class DMXBridge:
         with self.lock:
             if self.handle is not None:
                 try:
-                    if IS_WINDOWS:
+                    if IS_WINDOWS and self.backend == "ftd2xx" and ftd2xx is not None:
+                        ftd2xx.FT_Close(self.handle)
+                    elif IS_WINDOWS:
                         kernel32.CloseHandle(self.handle)
                     else:
                         self.handle.close()
                 except Exception:
                     pass
                 self.handle = None
+            self.backend = None
             self.port = None
             self.last_error = None
 
@@ -176,8 +259,66 @@ class DMXBridge:
             return False, "Kein serieller Port angegeben"
 
         if IS_WINDOWS:
+            if protocol != "enttec_pro" and ftd2xx is not None:
+                ok, msg = self._open_ftd2xx(port, protocol)
+                if ok:
+                    return True, msg
             return self._open_win32(port, protocol)
         return self._open_posix(port, protocol)
+
+    def _open_ftd2xx(self, port, protocol):
+        """
+        Native FTDI D2XX driver path (Enttec Open DMX / DSD TECH SH-RS09B / FT232R).
+        Bypasses Windows VCP 16ms latency & serial IRP jitter — identical to QLC+ & Enttec.
+        """
+        try:
+            num_devs = ctypes.c_ulong(0)
+            if ftd2xx.FT_CreateDeviceInfoList(ctypes.byref(num_devs)) != 0 or num_devs.value == 0:
+                return False, "Kein FTDI D2XX Gerät gefunden"
+
+            target_port = str(port).strip().upper()
+            chosen_handle = None
+            for idx in range(num_devs.value):
+                h = ctypes.c_void_p()
+                if ftd2xx.FT_Open(idx, ctypes.byref(h)) != 0:
+                    continue
+                com_num = ctypes.c_long(-1)
+                rc_com = ftd2xx.FT_GetComPortNumber(h, ctypes.byref(com_num))
+                if rc_com == 0 and com_num.value > 0 and f"COM{com_num.value}" == target_port:
+                    chosen_handle = h
+                    break
+                if num_devs.value == 1 and (rc_com != 0 or com_num.value <= 0):
+                    chosen_handle = h
+                    break
+                ftd2xx.FT_Close(h)
+
+            if chosen_handle is None:
+                return False, f"{target_port} ist kein FTDI D2XX Gerät"
+
+            h = chosen_handle
+            ftd2xx.FT_ResetDevice(h)
+            ftd2xx.FT_SetDivisor(h, 12)  # 3,000,000 / 12 = exact 250,000 baud
+            ftd2xx.FT_SetBaudRate(h, 250000)
+            if ftd2xx.FT_SetDataCharacteristics(h, 8, 2, 0) != 0:  # 8N2
+                ftd2xx.FT_Close(h)
+                return False, "FTDI SetDataCharacteristics fehlgeschlagen"
+            ftd2xx.FT_SetFlowControl(h, 0x0000, 0, 0)
+            ftd2xx.FT_SetChars(h, 0, 0, 0, 0)
+            ftd2xx.FT_SetLatencyTimer(h, 2)  # Drop default 16ms -> 2ms!
+            ftd2xx.FT_SetTimeouts(h, 100, 100)
+            ftd2xx.FT_ClrRts(h)  # RS-485 TX enable (do not toggle DTR)
+            ftd2xx.FT_Purge(h, 3)  # Purge RX + TX
+
+            with self.lock:
+                self.handle = h
+                self.backend = "ftd2xx"
+                self.port = port
+                self.protocol = protocol
+                self.frames_sent = 0
+                self.last_error = None
+            return True, f"Verbunden mit {port} ({protocol} • FTDI D2XX 25Hz)"
+        except Exception as ex:
+            return False, f"FTDI D2XX Fehler: {ex}"
 
     def _open_win32(self, port, protocol):
         dev_path = f"\\\\.\\{port}"
@@ -213,10 +354,15 @@ class DMXBridge:
 
         timeouts = COMMTIMEOUTS(10, 0, 50, 0, 100)
         kernel32.SetCommTimeouts(h, ctypes.byref(timeouts))
+        kernel32.SetupComm(h, 4096, 4096)
+        kernel32.PurgeComm(
+            h, PURGE_TXABORT | PURGE_RXABORT | PURGE_TXCLEAR | PURGE_RXCLEAR
+        )
         kernel32.EscapeCommFunction(h, CLRRTS)
 
         with self.lock:
             self.handle = h
+            self.backend = "win32"
             self.port = port
             self.protocol = protocol
             self.frames_sent = 0
@@ -259,6 +405,7 @@ class DMXBridge:
 
         with self.lock:
             self.handle = ser
+            self.backend = "posix"
             self.port = port
             self.protocol = protocol
             self.frames_sent = 0
@@ -275,47 +422,101 @@ class DMXBridge:
         ok = kernel32.WriteFile(h, payload, len(payload), ctypes.byref(written), None)
         return bool(ok) and written.value == len(payload)
 
+    def _sleep_until(self, target):
+        """Sleep cleanly until perf_counter() target without any USB polling traffic."""
+        rem = target - time.perf_counter()
+        if rem > 0.002:
+            time.sleep(rem - 0.001)
+        while time.perf_counter() < target:
+            pass
+
     def _tx_loop(self):
-        while self.running:
-            with self.lock:
-                h = self.handle
-                proto = self.protocol
-                data = bytes(self.universe)
-            if h is None:
-                time.sleep(0.05)
-                continue
-
+        if IS_WINDOWS:
             try:
-                if IS_WINDOWS:
-                    if proto == "enttec_pro":
-                        ok = self._write_win32(h, build_enttec_pro_packet(data))
-                    else:
-                        kernel32.SetCommBreak(h)
-                        time.sleep(0.00015)
-                        kernel32.ClearCommBreak(h)
-                        time.sleep(0.00002)
-                        ok = self._write_win32(h, b"\x00" + data)
-                    if not ok:
-                        err = ctypes.get_last_error()
-                        raise OSError(f"WriteFile Fehler (WinError {err})")
-                else:
-                    if proto == "enttec_pro":
-                        h.write(build_enttec_pro_packet(data))
-                    else:
-                        h.break_condition = True
-                        time.sleep(0.00015)
-                        h.break_condition = False
-                        time.sleep(0.00002)
-                        h.write(b"\x00" + data)
-                    h.flush()
+                kernel32.SetThreadPriority(
+                    kernel32.GetCurrentThread(), THREAD_PRIORITY_HIGHEST
+                )
+            except Exception:
+                pass
+            if winmm is not None:
+                try:
+                    winmm.timeBeginPeriod(1)
+                except Exception:
+                    pass
 
-                self.frames_sent += 1
-            except Exception as ex:
-                self.last_error = str(ex)
-                emit({"evt": "error", "message": self.last_error})
-                self.close()
+        try:
+            while self.running:
+                with self.lock:
+                    h = self.handle
+                    backend = self.backend
+                    proto = self.protocol
+                    data = bytes(self.universe)
+                if h is None:
+                    time.sleep(0.05)
+                    continue
 
-            time.sleep(0.028)  # ~35 Hz DMX refresh rate
+                try:
+                    t_frame = time.perf_counter()
+                    if IS_WINDOWS and backend == "ftd2xx":
+                        # Native FTDI D2XX Open DMX (official Enttec / QLC+ 25 Hz loop — zero USB polling!)
+                        if ftd2xx.FT_SetBreakOn(h) != 0:
+                            raise OSError("FT_SetBreakOn fehlgeschlagen")
+                        _busy_wait_us(200)  # DMX512-A BREAK (>= 88us)
+                        if ftd2xx.FT_SetBreakOff(h) != 0:
+                            raise OSError("FT_SetBreakOff fehlgeschlagen")
+                        _busy_wait_us(30)   # DMX512-A MAB (>= 8us)
+                        payload = b"\x00" + data
+                        written = ctypes.c_ulong(0)
+                        rc = ftd2xx.FT_Write(h, payload, len(payload), ctypes.byref(written))
+                        if rc != 0 or written.value != len(payload):
+                            raise OSError(f"FT_Write Fehler (FT_STATUS {rc})")
+                        # 513 bytes @ 250k 8N2 = 22.57ms wire time -> 40ms frame (25 Hz) leaves ~15ms clean idle!
+                        self._sleep_until(t_frame + 0.040)
+                    elif IS_WINDOWS:
+                        if proto == "enttec_pro":
+                            ok = self._write_win32(h, build_enttec_pro_packet(data))
+                            if not ok:
+                                err = ctypes.get_last_error()
+                                raise OSError(f"WriteFile Fehler (WinError {err})")
+                            time.sleep(0.030)
+                        else:
+                            kernel32.SetCommBreak(h)
+                            _busy_wait_us(200)
+                            kernel32.ClearCommBreak(h)
+                            _busy_wait_us(30)
+                            ok = self._write_win32(h, b"\x00" + data)
+                            if not ok:
+                                err = ctypes.get_last_error()
+                                raise OSError(f"WriteFile Fehler (WinError {err})")
+                            self._sleep_until(t_frame + 0.040)
+                    else:
+                        if proto == "enttec_pro":
+                            h.write(build_enttec_pro_packet(data))
+                            h.flush()
+                            time.sleep(0.030)
+                        else:
+                            h.break_condition = True
+                            _busy_wait_us(176)
+                            h.break_condition = False
+                            _busy_wait_us(24)
+                            t_write = time.perf_counter()
+                            h.write(b"\x00" + data)
+                            h.flush()
+                            rem = 0.034 - (time.perf_counter() - t_write)
+                            if rem > 0:
+                                time.sleep(rem)
+
+                    self.frames_sent += 1
+                except Exception as ex:
+                    self.last_error = str(ex)
+                    emit({"evt": "error", "message": self.last_error})
+                    self.close()
+        finally:
+            if IS_WINDOWS and winmm is not None:
+                try:
+                    winmm.timeEndPeriod(1)
+                except Exception:
+                    pass
 
 
 def main():

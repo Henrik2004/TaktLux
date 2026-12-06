@@ -390,7 +390,7 @@ input[type="file"]::file-selector-button:hover { background: var(--bg-hover); }
   display: none;
 }
 
-/* SHOW (Concert Desk) visibility */
+/* SHOW (Live Lighting Desk) visibility */
 .workspace[data-mode="show"] .panel-col,
 .workspace[data-mode="show"] .live-only-block,
 .workspace[data-mode="show"] .editor-panel-col,
@@ -1501,7 +1501,7 @@ input[type="file"]::file-selector-button:hover { background: var(--bg-hover); }
 }
 
 /* -------------------------------------------------------------------------- */
-/* SHOW Mode — Concert Lighting Desk (Lichtpult)                              */
+/* SHOW Mode — Live Lighting Desk (Lichtpult)                                 */
 /* -------------------------------------------------------------------------- */
 .desk-action-bar {
   display: flex;

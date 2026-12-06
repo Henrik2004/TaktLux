@@ -18,7 +18,7 @@
     "cc": { "master": 1, "heads": 2, "wash": 3, "bars": 4, "strobe": 5 }
   },
   "show": {
-    "preset": "mobile_dj",
+    "preset": "festival",
     "palette": -1,
     "customColors": ["#ff0066", "#00c8ff", "#ffaa00"],
     "customColorCount": 2,
@@ -29,7 +29,7 @@
     "idleMode": "chill",
     "idleColor": "auto",
     "intensity": 1.0,
-    "haze": 0.45,
+    "haze": 0.65,
     "bloom": 0.9,
     "reflect": 0.6,
     "strobeEn": true,
@@ -44,5 +44,7 @@
   "rigFixtures": [],
   "savedRigs": {},
   "customProfiles": {},
+  "liveCues": null,
+  "deskScenes": null,
   "logoUrl": ""
 }

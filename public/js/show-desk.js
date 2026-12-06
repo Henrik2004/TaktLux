@@ -1,11 +1,11 @@
 /**
- * TAKTLUX — Concert Lighting Desk (SHOW Mode) Engine
- * Live manual & hybrid concert lighting console supporting:
- *  - Selection by All, Wolfmix Group (A/B/C/D), Fixture Model/Type, Odd/Even, or Individual fixtures
+ * TAKTLUX — Live Lighting Desk (SHOW Mode) Engine
+ * Live manual & hybrid lighting console supporting:
+ *  - Selection by All, Desk Group (A/B/C/D), Fixture Model/Type, Odd/Even, or Individual fixtures
  *  - Grand Master + Group A/B/C/D Masters + Individual 1ch Dimmer Faders
  *  - Direct RGB / CMY / White / CTO / Color Wheel, Pan/Tilt XY + Position Presets, Movement FX
  *  - Beam/Optics (Gobo, Prism, Zoom, Focus, Frost, Iris, Shutter/Strobe) & Raw DMX Channel Overrides
- *  - Smooth Crossfade Concert Scenes + Momentary Blinder / Strobe / Freeze / Blackout
+ *  - Smooth Crossfade Scenes + Momentary Blinder / Strobe / Freeze / Blackout
  */
 
 'use strict';
@@ -36,8 +36,8 @@ export const DESK_POSITION_PRESETS = [
   { id: 'center', label: 'Mitte' },
   { id: 'fan',    label: 'Fächer' },
   { id: 'cross',  label: 'Kreuz' },
-  { id: 'singer', label: 'Front / Solo' },
-  { id: 'drums',  label: 'Band / Hinten' },
+  { id: 'front',  label: 'Bühne vorn' },
+  { id: 'back',   label: 'Bühne hinten' },
   { id: 'high',   label: 'Hoch / Decke' },
   { id: 'crowd',  label: 'Publikum' },
   { id: 'floor',  label: 'Boden' },
@@ -50,7 +50,7 @@ export const DESK_MOVE_FX = [
   { id: 'pan_sweep', label: 'Pan-Sweep' },
   { id: 'tilt_wave', label: 'Tilt-Welle' },
   { id: 'sym_wave',  label: 'Symmetrie-Welle' },
-  { id: 'ballyhoo',  label: 'Ballyhoo / Concert' },
+  { id: 'ballyhoo',  label: 'Ballyhoo / Sweep' },
 ];
 
 export function hexToRgb01(hex) {
@@ -107,32 +107,32 @@ export function defaultFixtureDeskState(fx = null) {
   };
 }
 
-export const DEFAULT_CONCERT_SCENES = [
+export const DEFAULT_DESK_SCENES = [
   {
-    id: 'sc_einlass',
-    name: 'Einlass / Warm',
+    id: 'sc_ambient',
+    name: 'Warm / Einlass',
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
-      A: { dimmer: 0.25, col: [1.0, 0.0, 0.0], pan: 0.50, tilt: 0.45, moveFx: 'static', prism: 0, frost: 0, gobo: 0, strobe: 0 },
+      A: { dimmer: 0.25, col: [1.0, 0.45, 0.05], pan: 0.50, tilt: 0.45, moveFx: 'static', prism: 0, frost: 0, gobo: 0, strobe: 0 },
       B: { dimmer: 0.35, col: [1.0, 0.72, 0.35], pan: 0.50, tilt: 0.48, moveFx: 'static', zoom: 210, frost: 160, prism: 0, strobe: 0 },
       C: { dimmer: 0.65, col: [1.0, 0.55, 0.05], white: 0.25, strobe: 0 },
       D: { dimmer: 0.70, col: [1.0, 0.84, 0.58] },
     },
   },
   {
-    id: 'sc_ansage',
-    name: 'Ansage / Moderation',
+    id: 'sc_speech',
+    name: 'Moderation / Front',
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
       A: { dimmer: 0.15, col: [1.0, 0.72, 0.25], posPreset: 'high', moveFx: 'static', prism: 0, frost: 0, strobe: 0 },
-      B: { dimmer: 0.85, col: [1.0, 0.90, 0.72], posPreset: 'singer', moveFx: 'static', zoom: 140, frost: 90, prism: 0, strobe: 0 },
+      B: { dimmer: 0.85, col: [1.0, 0.90, 0.72], posPreset: 'front', moveFx: 'static', zoom: 140, frost: 90, prism: 0, strobe: 0 },
       C: { dimmer: 0.50, col: [1.0, 0.65, 0.20], white: 0.35, strobe: 0 },
       D: { dimmer: 0.50, col: [1.0, 0.84, 0.58], centerBoost: 1.0 },
     },
   },
   {
-    id: 'sc_ballade',
-    name: 'Ballade / Ruhig',
+    id: 'sc_calm',
+    name: 'Ruhig / Tiefblau',
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
       A: { dimmer: 0.45, col: [0.0, 0.25, 1.0], posPreset: 'fan', moveFx: 'pan_sweep', fxSpeed: 0.10, fxSize: 0.16, prism: 0, frost: 0, strobe: 0 },
@@ -142,8 +142,8 @@ export const DEFAULT_CONCERT_SCENES = [
     },
   },
   {
-    id: 'sc_weihnachten',
-    name: 'Weihnachten Rot/Gold',
+    id: 'sc_warm_gold',
+    name: 'Rot / Gold',
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
       A: { dimmer: 0.70, col: [1.0, 0.75, 0.0], posPreset: 'fan', moveFx: 'sym_wave', fxSpeed: 0.11, fxSize: 0.18, prism: 0, frost: 0, strobe: 0 },
@@ -153,8 +153,8 @@ export const DEFAULT_CONCERT_SCENES = [
     },
   },
   {
-    id: 'sc_winter',
-    name: 'Winter / Eisblau',
+    id: 'sc_cool_cyan',
+    name: 'Eisblau / Cyan',
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
       A: { dimmer: 0.65, col: [0.0, 0.85, 1.0], posPreset: 'fan', moveFx: 'circle', fxSpeed: 0.10, fxSize: 0.24, prism: 200, prismRot: 140, frost: 0, strobe: 0 },
@@ -169,14 +169,14 @@ export const DEFAULT_CONCERT_SCENES = [
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
       A: { dimmer: 0.18, col: [0.0, 0.13, 1.0], posPreset: 'high', moveFx: 'static', prism: 0, frost: 0, strobe: 0 },
-      B: { dimmer: 1.0, col: [1.0, 0.95, 0.88], posPreset: 'singer', moveFx: 'static', zoom: 60, frost: 0, prism: 0, strobe: 0 },
+      B: { dimmer: 1.0, col: [1.0, 0.95, 0.88], posPreset: 'front', moveFx: 'static', zoom: 60, frost: 0, prism: 0, strobe: 0 },
       C: { dimmer: 0.45, col: [0.25, 0.0, 0.80], white: 0, strobe: 0 },
       D: { dimmer: 0.25, col: [1.0, 0.84, 0.58], centerBoost: 1.0 },
     },
   },
   {
-    id: 'sc_refrain',
-    name: 'Refrain / Energie',
+    id: 'sc_energy',
+    name: 'Energie / Show',
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
       A: { dimmer: 0.95, col: [1.0, 0.80, 0.0], posPreset: 'fan', moveFx: 'circle', fxSpeed: 0.11, fxSize: 0.42, prism: 200, prismRot: 140, frost: 0, strobe: 0 },
@@ -187,7 +187,7 @@ export const DEFAULT_CONCERT_SCENES = [
   },
   {
     id: 'sc_finale',
-    name: 'Zugabe / Finale',
+    name: 'Finale / Full',
     groupMasters: { A: 1, B: 1, C: 1, D: 1 },
     byGroup: {
       A: { dimmer: 1.0, col: [1.0, 0.0, 0.0], posPreset: 'cross', moveFx: 'ballyhoo', fxSpeed: 0.20, fxSize: 0.48, prism: 220, prismRot: 180, frost: 0, strobe: 0 },
@@ -198,6 +198,9 @@ export const DEFAULT_CONCERT_SCENES = [
   },
 ];
 
+// Backward-compatible export alias
+export const DEFAULT_CONCERT_SCENES = DEFAULT_DESK_SCENES;
+
 function computePresetPanTilt(presetId, idx, count) {
   const n = Math.max(1, count);
   const t = n > 1 ? (idx / (n - 1)) * 2 - 1 : 0; // -1 (left) .. +1 (right)
@@ -205,7 +208,9 @@ function computePresetPanTilt(presetId, idx, count) {
     case 'center': return { pan: 0.50, tilt: 0.50 };
     case 'fan':    return { pan: clamp(0.50 + t * 0.28, 0.05, 0.95), tilt: 0.42 };
     case 'cross':  return { pan: clamp(0.50 - t * 0.26, 0.05, 0.95), tilt: 0.46 };
+    case 'front':
     case 'singer': return { pan: clamp(0.50 - t * 0.14, 0.1, 0.9),   tilt: 0.62 };
+    case 'back':
     case 'drums':  return { pan: clamp(0.50 - t * 0.12, 0.1, 0.9),   tilt: 0.36 };
     case 'high':   return { pan: clamp(0.50 + t * 0.18, 0.1, 0.9),   tilt: 0.16 };
     case 'crowd':  return { pan: clamp(0.50 + t * 0.16, 0.1, 0.9),   tilt: 0.78 };
@@ -214,7 +219,7 @@ function computePresetPanTilt(presetId, idx, count) {
   }
 }
 
-export class ConcertShowDesk {
+export class ShowDesk {
   constructor() {
     this.dmxLive = false;
     this.grandMaster = 1.0;
@@ -705,7 +710,7 @@ export class ConcertShowDesk {
     if (this.fade) {
       this.fade.elapsed += safeDt;
       const rawT = clamp(this.fade.elapsed / this.fade.duration, 0, 1);
-      // Smoothstep easing for concert-grade fades
+      // Smoothstep easing for smooth crossfades
       const t = rawT * rawT * (3 - 2 * rawT);
       for (const g of ['A', 'B', 'C', 'D']) {
         this.groupMasters[g] = lerp(this.fade.from.groupMasters[g], this.fade.to.groupMasters[g], t);
@@ -811,7 +816,7 @@ export class ConcertShowDesk {
     const activeScene = this.scenes.find(s => s.id === this.activeSceneId);
     return {
       standby: !activeOutput,
-      concertDesk: true,
+      showDesk: true,
       time: this.fxTime,
       tb: this.fxTime * 2,
       bpm: liveEngine?.bpm || 120,
@@ -858,3 +863,6 @@ export class ConcertShowDesk {
     };
   }
 }
+
+// Backward-compatible export alias
+export const ConcertShowDesk = ShowDesk;

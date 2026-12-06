@@ -335,7 +335,7 @@ await test('detectDmxCollisions detects overlapping addresses and respects unive
   assert.equal(nextFree, 14);
 });
 
-await test('migrateLegacyConfig merges Henrik legacy customFixtures + dmxPatch without losing any channels', () => {
+await test('migrateLegacyConfig merges legacy customFixtures + dmxPatch without losing any channels', () => {
   const profiles = loadBuiltinProfiles();
   const legacyCfg = {
     customFixtures: [
@@ -576,26 +576,36 @@ await test('DmxUniverseEngine drives Showtec Dominator 9ch across Standby, Show,
   assert.equal(locCh[8], 64, 'Locate CH9 Laser rotating');
 });
 
-await test('ConcertShowDesk + Wolfmix Concert Rig (4x UP-B200M, 2x DMH300 CMY, Co6, 6x Dimmer)', async () => {
+await test('ShowDesk (SHOW Mode) drives Live Stage preset + CMY/Shutter/Raw DMX/Remote Sync/Scenes', async () => {
   const showEngMod = await import(pathToFileURL(path.join(ROOT, 'public/js/show-engine.js')).href);
   const deskMod = await import(pathToFileURL(path.join(ROOT, 'public/js/show-desk.js')).href);
   const profiles = loadBuiltinProfiles();
-  const rig = showEngMod.buildPresetRig('concert_wolfmix');
 
-  assert.equal(rig.length, 13, 'Wolfmix concert rig must have 13 fixtures');
-  assert.deepEqual(rig.map(f => f.addr), [1, 19, 37, 55, 73, 94, 129, 115, 116, 117, 118, 119, 120]);
-  assert.equal(fixLib.detectDmxCollisions(rig, profiles).length, 0, 'Wolfmix concert patch must have zero DMX collisions');
+  // 1. Generic Live Stage preset has 12 fixtures across Groups A/B/C/D with zero DMX collisions
+  const stageRig = showEngMod.buildPresetRig('live_stage');
+  assert.equal(stageRig.length, 12, 'live_stage preset must have 12 fixtures');
+  assert.equal(fixLib.detectDmxCollisions(stageRig, profiles).length, 0, 'live_stage preset must have zero DMX collisions');
 
-  const desk = new deskMod.ConcertShowDesk();
+  // 2. Test mixed advanced fixture rig (Discharge Beam, CMY Spot, RGBW Flood, 1ch Dimmer)
+  const rig = [
+    { id: 'beam_1', name: 'Beam #1', profileId: 'up_b200m_5r_18ch', addr: 1, dmxEnabled: true, group: 'head', deskGroup: 'A', dimLimit: 100 },
+    { id: 'cmy_1',  name: 'CMY Spot #1', profileId: 'futurelight_dmh300_21ch', addr: 19, dmxEnabled: true, group: 'head', deskGroup: 'B', dimLimit: 100 },
+    { id: 'fld_1',  name: 'RGBW Flood #1', profileId: 'ignition_co6_6ch', addr: 40, dmxEnabled: true, group: 'wash', deskGroup: 'C', dimLimit: 100 },
+    { id: 'dim_1',  name: 'Front Dimmer 1', profileId: 'dimmer_1ch', addr: 46, dmxEnabled: true, group: 'strobe', deskGroup: 'D', dimLimit: 100 },
+    { id: 'dim_2',  name: 'Front Dimmer 2', profileId: 'dimmer_1ch', addr: 47, dmxEnabled: true, group: 'strobe', deskGroup: 'D', dimLimit: 100 },
+  ];
+  assert.equal(fixLib.detectDmxCollisions(rig, profiles).length, 0, 'Test rig must have zero DMX collisions');
+
+  const desk = new deskMod.ShowDesk();
   const dmx = new hwBridges.DmxUniverseEngine();
   desk.syncFixtures(rig);
 
-  // 1. Standby -> all zeros
+  // Standby -> all zeros
   let frame = desk.step(0.02, rig, profiles);
   let u = dmx.compute(frame, rig, profiles);
-  assert.equal(u.reduce((a, b) => a + b, 0), 0, 'ConcertShowDesk Standby must zero all 512 DMX channels');
+  assert.equal(u.reduce((a, b) => a + b, 0), 0, 'ShowDesk Standby must zero all 512 DMX channels');
 
-  // 2. Active DMX Live: drive each group independently
+  // Active DMX Live: drive each group independently
   desk.dmxLive = true;
   desk.selectGroup(rig, 'A');
   desk.applyToSelected(rig, { dimmer: 1.0, col: [1, 0, 0], pan: 0.5, tilt: 0.5 });
@@ -604,70 +614,70 @@ await test('ConcertShowDesk + Wolfmix Concert Rig (4x UP-B200M, 2x DMH300 CMY, C
   desk.selectGroup(rig, 'C');
   desk.applyToSelected(rig, { dimmer: 1.0, col: [0, 1, 0], white: 0 });
   desk.getFixtureState('dim_1').dimmer = 0.5;
-  desk.getFixtureState('dim_6').dimmer = 1.0;
+  desk.getFixtureState('dim_2').dimmer = 1.0;
 
-  // Raw DMX override on UP-B200M #1 CH15 (Control/Lamp) = 200
-  desk.setRawOverride('b200_1', 14, 200);
+  // Raw DMX override on Beam #1 CH15 (Control/Lamp) = 200
+  desk.setRawOverride('beam_1', 14, 200);
 
   frame = desk.step(0.02, rig, profiles);
   u = dmx.compute(frame, rig, profiles);
 
-  // UP-B200M #1 (addr 1 -> idx 0..17): Dimmer idx 5 = 255, Shutter Open idx 6 = 255, Color Wheel idx 7 = 10 (Red), Raw Override idx 14 = 200
-  assert.equal(u[5], 255, 'UP-B200M #1 Dimmer CH6 must be 255');
-  assert.equal(u[6], 255, 'UP-B200M #1 Shutter CH7 must be Open (255)');
-  assert.equal(u[7], 10, 'UP-B200M #1 Color Wheel CH8 must map Red');
-  assert.equal(u[14], 200, 'UP-B200M #1 Raw Override CH15 must be 200');
+  // Beam #1 (addr 1 -> idx 0..17): Dimmer idx 5 = 255, Shutter Open idx 6 = 255, Color Wheel idx 7 = 10 (Red), Raw Override idx 14 = 200
+  assert.equal(u[5], 255, 'Beam #1 Dimmer CH6 must be 255');
+  assert.equal(u[6], 255, 'Beam #1 Shutter CH7 must be Open (255)');
+  assert.equal(u[7], 10, 'Beam #1 Color Wheel CH8 must map Red');
+  assert.equal(u[14], 200, 'Beam #1 Raw Override CH15 must be 200');
 
-  // DMH 300 #1 (addr 73 -> idx 72..92): Dimmer idx 77 ~ 204, Shutter Open idx 78 = 255, Color Wheel idx 79 = 0 (Open), CMY Blue -> C=255, M=255, Y=0
-  assert.ok(Math.abs(u[77] - 204) <= 2, `DMH 300 #1 Dimmer CH6 expected ~204, got ${u[77]}`);
-  assert.equal(u[78], 255, 'DMH 300 #1 Shutter CH7 must be Open (255)');
-  assert.equal(u[79], 0, 'DMH 300 #1 Color Wheel must stay Open (0) during CMY mix');
-  assert.deepEqual([u[80], u[81], u[82]], [255, 255, 0], 'DMH 300 #1 CMY for pure Blue must be [255, 255, 0]');
+  // CMY Spot #1 (addr 19 -> idx 18..38): Dimmer idx 23 ~ 204, Shutter Open idx 24 = 255, Color Wheel idx 25 = 0 (Open), CMY Blue -> [255, 255, 0]
+  assert.ok(Math.abs(u[23] - 204) <= 2, `CMY Spot #1 Dimmer expected ~204, got ${u[23]}`);
+  assert.equal(u[24], 255, 'CMY Spot #1 Shutter must be Open (255)');
+  assert.equal(u[25], 0, 'CMY Spot #1 Color Wheel must stay Open (0) during CMY mix');
+  assert.deepEqual([u[26], u[27], u[28]], [255, 255, 0], 'CMY Spot #1 CMY for pure Blue must be [255, 255, 0]');
 
-  // Ignition Co6 Flood (addr 129 -> idx 128..133): Dim=255, Strobe=0, R=0, G=255, B=0, W=0
-  assert.deepEqual(Array.from(u.slice(128, 134)), [255, 0, 0, 255, 0, 0], 'Ignition Co6 6ch must output Green at 100%');
+  // RGBW Flood #1 (addr 40 -> idx 39..44): Dim=255, Strobe=0, R=0, G=255, B=0, W=0
+  assert.deepEqual(Array.from(u.slice(39, 45)), [255, 0, 0, 255, 0, 0], 'RGBW Flood 6ch must output Green at 100%');
 
-  // 6x Dimmer Pack (addr 115..120 -> idx 114..119)
-  assert.ok(Math.abs(u[114] - 128) <= 2, `Dimmer 1 (Ch 115) expected ~128, got ${u[114]}`);
-  assert.equal(u[119], 255, 'Dimmer 6 (Ch 120) must be 255');
+  // 1ch Dimmers (addr 46..47 -> idx 45..46)
+  assert.ok(Math.abs(u[45] - 128) <= 2, `Dimmer 1 expected ~128, got ${u[45]}`);
+  assert.equal(u[46], 255, 'Dimmer 2 must be 255');
 
   // 3. Blackout closes mechanical shutters & zeroes dimmers
   desk.blackout = true;
   frame = desk.step(0.02, rig, profiles);
   u = dmx.compute(frame, rig, profiles);
-  assert.equal(u[5], 0, 'Blackout UP-B200M Dimmer = 0');
-  assert.equal(u[6], 0, 'Blackout UP-B200M Shutter Closed = 0');
-  assert.equal(u[78], 0, 'Blackout DMH 300 Shutter Closed = 0');
-  assert.equal(u[128], 0, 'Blackout Co6 Dimmer = 0');
-  assert.equal(u[119], 0, 'Blackout Dimmer 6 = 0');
+  assert.equal(u[5], 0, 'Blackout Beam Dimmer = 0');
+  assert.equal(u[6], 0, 'Blackout Beam Shutter Closed = 0');
+  assert.equal(u[24], 0, 'Blackout CMY Spot Shutter Closed = 0');
+  assert.equal(u[39], 0, 'Blackout Flood Dimmer = 0');
+  assert.equal(u[46], 0, 'Blackout Dimmer 2 = 0');
 
   // 4. Phone Remote -> PC Master state sync round-trip (exportState / importState)
-  const phoneDesk = new deskMod.ConcertShowDesk();
+  const phoneDesk = new deskMod.ShowDesk();
   phoneDesk.syncFixtures(rig);
   phoneDesk.dmxLive = true;
   phoneDesk.grandMaster = 0.85;
   phoneDesk.groupMasters.C = 0.5;
   phoneDesk.selectGroup(rig, 'C');
   phoneDesk.applyToSelected(rig, { dimmer: 1.0, col: [1, 0, 1], white: 0 });
-  phoneDesk.setRawOverride('b200_1', 14, 195);
+  phoneDesk.setRawOverride('beam_1', 14, 195);
 
-  const pcDesk = new deskMod.ConcertShowDesk();
+  const pcDesk = new deskMod.ShowDesk();
   pcDesk.syncFixtures(rig);
   pcDesk.importState(phoneDesk.exportState());
   assert.equal(pcDesk.dmxLive, true, 'Synced dmxLive must be true on PC Master');
   assert.equal(pcDesk.grandMaster, 0.85, 'Synced grandMaster must match Phone');
   assert.equal(pcDesk.groupMasters.C, 0.5, 'Synced Group C master must match Phone');
-  assert.equal(pcDesk.getFixtureState('b200_1').rawOverrides[14], 195, 'Synced Raw DMX override must match Phone');
+  assert.equal(pcDesk.getFixtureState('beam_1').rawOverrides[14], 195, 'Synced Raw DMX override must match Phone');
   const syncFrame = pcDesk.step(0.02, rig, profiles);
   const syncU = dmx.compute(syncFrame, rig, profiles);
-  assert.ok(syncU[128] > 90 && syncU[128] < 120, `Synced Co6 dimmer (0.5 * 0.85 * 255 ≈ 108), got ${syncU[128]}`);
-  assert.equal(syncU[14], 195, 'Synced UP-B200M #1 CH15 override must output 195 on PC Master');
+  assert.ok(syncU[39] > 90 && syncU[39] < 120, `Synced Flood dimmer (0.5 * 0.85 * 255 ≈ 108), got ${syncU[39]}`);
+  assert.equal(syncU[14], 195, 'Synced Beam #1 CH15 override must output 195 on PC Master');
 
   // 5. Generic / rig-agnostic SHOW desk: rename, reorder, cross-rig byGroup recall + KLS/Halogen/Fog control
   const savedSc = pcDesk.saveNewScene('Custom Look', rig);
   assert.ok(savedSc.byGroup && savedSc.byGroup.C, 'Saved scene must store generic byGroup fallback for any rig');
-  assert.ok(pcDesk.renameScene(savedSc.id, 'Zugabe Final'), 'renameScene must rename active scene');
-  assert.equal(pcDesk.scenes[pcDesk.scenes.length - 1].name, 'Zugabe Final');
+  assert.ok(pcDesk.renameScene(savedSc.id, 'Finale Look'), 'renameScene must rename active scene');
+  assert.equal(pcDesk.scenes[pcDesk.scenes.length - 1].name, 'Finale Look');
   assert.ok(pcDesk.moveScene(savedSc.id, -1), 'moveScene(-1) must reorder scene left');
   assert.equal(pcDesk.scenes[pcDesk.scenes.length - 2].id, savedSc.id);
 
@@ -1017,6 +1027,17 @@ try {
     assert.equal(mf.display, 'standalone');
   });
 
+  await test('Fresh install GET /api/config starts clean with festival preset and empty legacy dmxPatch', async () => {
+    const r = await fetch(base + '/api/config');
+    assert.equal(r.status, 200);
+    const cfg = await r.json();
+    assert.equal(cfg.show.preset, 'festival');
+    assert.deepEqual(cfg.dmxPatch, [], 'Default config must not ship legacy dmxPatch overriding preset rig');
+    assert.deepEqual(cfg.rigFixtures, []);
+    assert.equal(cfg.logoUrl, '');
+    assert.equal(fixLib.migrateLegacyConfig(cfg, loadBuiltinProfiles()).length, 0, 'Fresh install must fall through to preset rig');
+  });
+
   await test('GET /api/network returns LAN URLs and QR Code generator builds valid ISO matrix + SVG', async () => {
     const r = await fetch(base + '/api/network');
     assert.equal(r.status, 200);
@@ -1027,7 +1048,7 @@ try {
     assert.ok(Array.isArray(netInfo.urls));
 
     const qrMod = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'qrcode.js')).href);
-    const { size, version, modules } = qrMod.generateQrMatrix('http://192.168.178.92:8765');
+    const { size, version, modules } = qrMod.generateQrMatrix('http://192.168.100.10:8765');
     assert.equal(version, 2);
     assert.equal(size, 25);
     assert.equal(modules[0].slice(0, 7).join(''), '1111111');
@@ -1087,6 +1108,9 @@ try {
       liveCues: [
         { name: 'Test Cue 1', palette: -2, customColors: ['#ff0000', '#ffffff', '#0000ff'], customColorCount: 2, intensity: 0.9 },
       ],
+      deskScenes: [
+        { id: 'sc_test', name: 'Test Scene', groupMasters: { A: 1, B: 1, C: 1, D: 1 }, byGroup: {} },
+      ],
     };
     const rImp = await fetch(base + '/api/project/import', {
       method: 'POST',
@@ -1104,6 +1128,8 @@ try {
     assert.equal(exp.rigFixtures[0].id, 'imp_1');
     assert.equal(exp.liveCues.length, 1);
     assert.equal(exp.liveCues[0].name, 'Test Cue 1');
+    assert.equal(exp.deskScenes.length, 1);
+    assert.equal(exp.deskScenes[0].name, 'Test Scene');
   });
 
   await test('WebSocket dashboard -> visual frame relay + mock OS2L TCP beat work', async () => {
@@ -1211,9 +1237,6 @@ try {
     const master = await openWebSocket(TEST_PORT, '/');
     const remote = await openWebSocket(TEST_PORT, '/');
 
-    master.sendJson({ type: 'hello', role: 'dashboard' });
-    remote.sendJson({ type: 'hello', role: 'dashboard', preferRemote: true });
-
     const waitFor = async (client, pred, tries = 12) => {
       for (let i = 0; i < tries; i++) {
         const msg = JSON.parse(await client.nextMessage(2000));
@@ -1222,8 +1245,14 @@ try {
       throw new Error('Timed out waiting for matching WS message');
     };
 
+    master.sendJson({ type: 'hello', role: 'dashboard' });
+    const initialMasterRole = await waitFor(master, m => m.type === 'role_state' && m.isMaster === true);
+    assert.equal(initialMasterRole.isMaster, true, 'PC dashboard must become Master');
+
+    remote.sendJson({ type: 'hello', role: 'dashboard', preferRemote: true });
+
     const masterRole = await waitFor(master, m => m.type === 'role_state' && m.remoteClients === 1);
-    assert.equal(masterRole.isMaster, true, 'PC dashboard must be Master');
+    assert.equal(masterRole.isMaster, true, 'PC dashboard must remain Master');
 
     const remoteRole = await waitFor(remote, m => m.type === 'role_state');
     assert.equal(remoteRole.isMaster, false, 'Phone remote must not be Master when PC dashboard is active');

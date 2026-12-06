@@ -60,11 +60,11 @@ You can contribute DMX profiles for any real-world fixture in two ways:
 ```
 
 Supported channel roles:
-- Movement & Optics: `pan`, `pan_fine`, `tilt`, `tilt_fine`, `speed`, `zoom`
-- Intensity / Shutter: `dimmer`, `dimmer_fine`, `strobe`, `halogen_dim`, `halogen_dim_2`
-- Color & Effects: `r`, `g`, `b`, `w`, `amber`, `uv`, `color_wheel`, `gobo`
+- Movement & Optics: `pan`, `pan_fine`, `tilt`, `tilt_fine`, `speed`, `zoom`, `focus`, `frost`, `iris`
+- Intensity / Shutter: `dimmer`, `dimmer_fine`, `strobe`, `shutter`, `halogen_dim`, `halogen_dim_2`
+- Color & Effects: `r`, `g`, `b`, `w`, `amber`, `uv`, `cyan`, `magenta`, `yellow`, `cto`, `color_wheel`, `gobo`, `gobo_rot`, `prism`, `prism_rot`
 - Multi-segment / Multi-ring: `seg_r`, `seg_g`, `seg_b`, `seg_w` (with `"segment": 0..7`)
-- Utility: `laser_mode`, `laser_pattern`, `fog`, `fixed` (with `"value": 0..255`)
+- Multi-FX & Utility: `fx_speed`, `fx_rotation`, `fx_program`, `laser_mode`, `laser_pattern`, `fog`, `control`, `fixed` (with `"value": 0..255`)
 
 ---
 

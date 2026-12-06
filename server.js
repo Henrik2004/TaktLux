@@ -105,13 +105,7 @@ function defaultConfig() {
         strobe: 5,
       },
     },
-    dmxPatch: [
-      { id: 'fx1', name: 'Wash / PAR 1', type: 'rgb_par', addr: 1, channels: 4, group: 'wash', role: 'A', zone: 0 },
-      { id: 'fx2', name: 'Wash / PAR 2', type: 'rgb_par', addr: 5, channels: 4, group: 'wash', role: 'B', zone: 0 },
-      { id: 'fx3', name: 'Moving Head 1', type: 'moving_head', addr: 17, channels: 8, group: 'head', role: 'A', zone: 0 },
-      { id: 'fx4', name: 'Moving Head 2', type: 'moving_head', addr: 25, channels: 8, group: 'head', role: 'B', zone: 0 },
-      { id: 'fx5', name: 'Strobe / Blinder', type: 'strobe', addr: 41, channels: 3, group: 'strobe', role: 'W', zone: 0 },
-    ],
+    dmxPatch: [],
     show: {
       preset: 'festival',
       palette: -1,
@@ -141,7 +135,7 @@ function defaultConfig() {
     savedRigs: {},
     customProfiles: {},
     liveCues: null,
-    concertScenes: null,
+    deskScenes: null,
     logoUrl: '',
   };
 }
@@ -895,6 +889,8 @@ function handleWsMessage(client, raw) {
       if (msg.savedRigs && typeof msg.savedRigs === 'object') appConfig.savedRigs = msg.savedRigs;
       if (msg.customProfiles && typeof msg.customProfiles === 'object') appConfig.customProfiles = msg.customProfiles;
       if (Array.isArray(msg.liveCues)) appConfig.liveCues = msg.liveCues;
+      if (Array.isArray(msg.deskScenes)) appConfig.deskScenes = msg.deskScenes;
+      else if (Array.isArray(msg.concertScenes)) appConfig.deskScenes = msg.concertScenes;
       saveConfig();
       broadcast({ type: 'config_sync', config: appConfig }, client, 'dashboard');
       break;
@@ -1300,7 +1296,7 @@ const server = http.createServer(async (req, res) => {
       savedRigs: appConfig.savedRigs,
       customProfiles: appConfig.customProfiles,
       liveCues: appConfig.liveCues,
-      concertScenes: appConfig.concertScenes,
+      deskScenes: appConfig.deskScenes || appConfig.concertScenes || null,
       midi: appConfig.midi,
       os2l: appConfig.os2l,
       artnet: appConfig.artnet,
@@ -1323,7 +1319,8 @@ const server = http.createServer(async (req, res) => {
       if (body.savedRigs && typeof body.savedRigs === 'object') appConfig.savedRigs = { ...appConfig.savedRigs, ...body.savedRigs };
       if (body.customProfiles && typeof body.customProfiles === 'object') appConfig.customProfiles = { ...appConfig.customProfiles, ...body.customProfiles };
       if (Array.isArray(body.liveCues)) appConfig.liveCues = body.liveCues;
-      if (Array.isArray(body.concertScenes)) appConfig.concertScenes = body.concertScenes;
+      if (Array.isArray(body.deskScenes)) appConfig.deskScenes = body.deskScenes;
+      else if (Array.isArray(body.concertScenes)) appConfig.deskScenes = body.concertScenes;
       if (body.midi) appConfig.midi = { ...appConfig.midi, ...body.midi };
       if (body.os2l) appConfig.os2l = { ...appConfig.os2l, ...body.os2l };
       if (body.artnet) appConfig.artnet = { ...appConfig.artnet, ...body.artnet };

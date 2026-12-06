@@ -352,7 +352,7 @@ export class DmxUniverseEngine {
         const ch = profile.channels[chIdx];
         let val = 0;
 
-        // Direct per-channel raw DMX override from Concert Show Desk (disabled on Blackout/Standby)
+        // Direct per-channel raw DMX override from Show Desk (disabled on Blackout/Standby)
         if (!isLoc && (frame.black || 0) <= 0.8 && st?.rawOverrides && Number.isFinite(st.rawOverrides[chIdx])) {
           this.universe[dmxIdx] = clampByte(st.rawOverrides[chIdx]);
           continue;
@@ -395,7 +395,7 @@ export class DmxUniverseEngine {
           case 'iris':          val = Number.isFinite(st?.iris) ? clampByte(st.iris) : clampByte(ch.value ?? 255); break;
           case 'strobe':        val = strobeByte; break;
           case 'shutter': {
-            // Discharge / Mechanical shutter (e.g. UP-B200M 5R, DMH-300): 0 = Closed, 255 = Open, 100..239 = Strobe
+            // Discharge / Mechanical shutter: 0 = Closed, 255 = Open, 100..239 = Strobe
             const openVal = clampByte(ch.value ?? 255);
             if (!isLoc && ((frame.black || 0) > 0.8 || st?.shutterClosed)) val = 0;
             else if (!isLoc && effStrobe > 0.05) val = clampByte(100 + effStrobe * 139);
@@ -409,7 +409,7 @@ export class DmxUniverseEngine {
               if (isLoc || (isManualDesk && hasColorMix)) {
                 val = 0; // Keep dichroic wheel Open when CMY/RGB mixes colors or during Locate
               } else if (isManualDesk && !hasColorMix) {
-                // Dichroic beam wheel (e.g. UP-B200M 5R): map RGB swatch to standard wheel slot
+                // Dichroic beam wheel: map RGB swatch to standard wheel slot
                 if (sat < 0.22) val = 0; // Open White
                 else if (col[0] > 0.7 && col[1] < 0.3 && col[2] < 0.3) val = 10; // Red
                 else if (col[0] > 0.7 && col[1] >= 0.3 && col[1] < 0.7 && col[2] < 0.3) val = 20; // Orange/Amber

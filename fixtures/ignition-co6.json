@@ -1,0 +1,51 @@
+[
+  {
+    "id": "ignition_co6_6ch",
+    "manufacturer": "Ignition",
+    "name": "Co6 LED Flood IP65 (6ch: Dim, Strobe, RGBW)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "dimmer" },
+      { "role": "strobe" },
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" }
+    ]
+  },
+  {
+    "id": "ignition_co6_4ch",
+    "manufacturer": "Ignition",
+    "name": "Co6 LED Flood IP65 (4ch: R, G, B, W)",
+    "category": "wash",
+    "visualType": 1,
+    "channels": [
+      { "role": "r" },
+      { "role": "g" },
+      { "role": "b" },
+      { "role": "w" }
+    ]
+  },
+  {
+    "id": "ignition_co6_12ch",
+    "manufacturer": "Ignition",
+    "name": "Co6 LED Flood IP65 (12ch: 3-Row RGBW)",
+    "category": "bars",
+    "visualType": 4,
+    "channels": [
+      { "role": "seg_r", "segment": 0 },
+      { "role": "seg_g", "segment": 0 },
+      { "role": "seg_b", "segment": 0 },
+      { "role": "seg_w", "segment": 0 },
+      { "role": "seg_r", "segment": 1 },
+      { "role": "seg_g", "segment": 1 },
+      { "role": "seg_b", "segment": 1 },
+      { "role": "seg_w", "segment": 1 },
+      { "role": "seg_r", "segment": 2 },
+      { "role": "seg_g", "segment": 2 },
+      { "role": "seg_b", "segment": 2 },
+      { "role": "seg_w", "segment": 2 }
+    ]
+  }
+]

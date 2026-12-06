@@ -8,7 +8,7 @@
 
 import { ShowEngine, FX_TYPES, PALETTES, MOVE_PATTERNS, IDLE_MODES, IDLE_COLORS, buildPresetRig } from './show-engine.js';
 import {
-  ConcertShowDesk,
+  ShowDesk,
   DESK_COLOR_SWATCHES,
   DESK_POSITION_PRESETS,
   DESK_MOVE_FX,
@@ -38,7 +38,7 @@ import {
 } from './fixture-library.js';
 
 const engine = new ShowEngine();
-const showDesk = new ConcertShowDesk();
+const showDesk = new ShowDesk();
 const canvas = document.getElementById('previewCanvas');
 const renderer = new StageRenderer(canvas);
 const dmxEngine = new DmxUniverseEngine();
@@ -1000,7 +1000,7 @@ function pushSyncState(immediate = false) {
       testScene: engine.testScene || 'off',
       settings: { ...engine.settings },
       desk: showDesk.exportState(),
-      concertScenes: showDesk.scenes,
+      deskScenes: showDesk.scenes,
     });
   };
   clearTimeout(syncPushTimer);
@@ -1040,8 +1040,9 @@ function applySyncState(st) {
   setAudioButtons(engine.audioMode);
   syncShowControlsFromEngine();
 
-  if (Array.isArray(st.concertScenes) && st.concertScenes.length) {
-    showDesk.loadScenes(st.concertScenes);
+  const syncedScenes = Array.isArray(st.deskScenes) ? st.deskScenes : st.concertScenes;
+  if (Array.isArray(syncedScenes) && syncedScenes.length) {
+    showDesk.loadScenes(syncedScenes);
     if (appMode === 'show') renderDeskScenes();
   }
   if (st.desk && typeof st.desk === 'object' && (performance.now() - deskLastLocalEditMs > 280)) {
@@ -1184,7 +1185,7 @@ function handleRemoteCmd(msg) {
     case 'desk_set_scenes': {
       if (Array.isArray(msg.scenes)) {
         showDesk.loadScenes(msg.scenes);
-        persistConcertScenes(false);
+        persistDeskScenes(false);
         if (appMode === 'show') renderDeskScenes();
         pushSyncState(true);
       }
@@ -1290,8 +1291,9 @@ function connectWs() {
           syncShowControlsFromEngine();
         }
         renderLiveCues();
-        if (Array.isArray(msg.config.concertScenes)) {
-          showDesk.loadScenes(msg.config.concertScenes);
+        const cfgScenes = Array.isArray(msg.config.deskScenes) ? msg.config.deskScenes : msg.config.concertScenes;
+        if (Array.isArray(cfgScenes)) {
+          showDesk.loadScenes(cfgScenes);
           if (appMode === 'show') renderDeskScenes();
         }
         if (Array.isArray(msg.config.rigFixtures)) {
@@ -1355,9 +1357,9 @@ function updateHwStatusUI(st) {
 // Unified Rig Persistence & Presets
 // ---------------------------------------------------------------------------
 const BUILTIN_PRESETS = [
-  ['concert_wolfmix', 'Konzert-Setup (Wolfmix: 4× UP-B200M, 2× DMH 300, Co6, 6× Dimmer)'],
-  ['mobile_dj',   'Mobile DJ-Rig (4× Wash MH + KLS + Blinder)'],
   ['festival',    'Festival-Mainstage (Voll-Rig)'],
+  ['mobile_dj',   'Mobile DJ-Rig (4× Wash MH + KLS + Blinder)'],
+  ['live_stage',  'Live-Bühne / Show-Rig (4× Beam, 2× Spot, 2× Wash, 4× Dimmer)'],
   ['club',        'Club-Setup'],
   ['warehouse',   'Warehouse Techno (LED-Bars & Strobos)'],
   ['laser',       'Beam & Lasershow'],
@@ -1506,7 +1508,12 @@ async function loadConfig() {
   if (!appConfig.savedRigs || typeof appConfig.savedRigs !== 'object') appConfig.savedRigs = {};
 
   Object.assign(engine.settings, appConfig.show || {});
-  const presetVal = engine.settings.preset === 'mein_rig' ? 'mobile_dj' : (engine.settings.preset || 'mobile_dj');
+  const rawPreset = engine.settings.preset || 'festival';
+  const presetVal = rawPreset === 'mein_rig'
+    ? 'mobile_dj'
+    : rawPreset === 'concert_wolfmix'
+      ? 'live_stage'
+      : rawPreset;
   engine.settings.preset = presetVal;
   rebuildRigPresetOptions();
 
@@ -1567,7 +1574,7 @@ async function loadConfig() {
   renderMidiTables();
 
   renderLiveCues();
-  showDesk.loadScenes(appConfig.concertScenes);
+  showDesk.loadScenes(appConfig.deskScenes || appConfig.concertScenes);
   showDesk.syncFixtures(engine.fixtures);
   renderShowDeskAll();
   renderColorMixer();
@@ -3747,7 +3754,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Dedicated SHOW (Concert Lichtpult) keyboard shortcuts
+  // Dedicated SHOW (Live Lichtpult) keyboard shortcuts
   if (appMode === 'show') {
     if (e.repeat) return;
     if (e.code === 'Space' || e.key === 'b' || e.key === 'B') {
@@ -3823,20 +3830,28 @@ window.addEventListener('keyup', (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// SHOW Mode — Concert Lighting Desk (Lichtpult) UI Controller
+// SHOW Mode — Live Lighting Desk (Lichtpult) UI Controller
 // ---------------------------------------------------------------------------
 let deskProgTab = 'color';
 
-function persistConcertScenes(broadcast = true) {
+function escHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function persistDeskScenes(broadcast = true) {
   if (isRemoteSyncMode()) {
     if (broadcast) sendRemoteCmd('desk_set_scenes', { scenes: showDesk.scenes });
     return;
   }
-  if (appConfig) appConfig.concertScenes = showDesk.scenes;
+  if (appConfig) appConfig.deskScenes = showDesk.scenes;
   fetch('/api/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ concertScenes: showDesk.scenes }),
+    body: JSON.stringify({ deskScenes: showDesk.scenes }),
   }).catch(() => {});
   if (broadcast) pushSyncState(true);
 }
@@ -3966,7 +3981,7 @@ function renderDeskGroupFaders() {
     const subLabel = summarizeDeskGroupLabel(grpBuckets[g]);
     strip.innerHTML = `
       <div class="desk-fader-title">Gruppe ${g}</div>
-      <div class="desk-fader-sub" title="${subLabel}">${subLabel}</div>
+      <div class="desk-fader-sub" title="${escHtml(subLabel)}">${escHtml(subLabel)}</div>
       <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="Gruppe ${g} Master">
       <div class="desk-fader-val">${pct}%</div>
       <div class="desk-fader-btns">
@@ -4018,9 +4033,9 @@ function renderDeskGroupFaders() {
       const cell = document.createElement('div');
       cell.className = 'desk-fader-strip';
       cell.innerHTML = `
-        <div class="desk-fader-title" title="${fx.name}">${shortTitle}</div>
+        <div class="desk-fader-title" title="${escHtml(fx.name)}">${escHtml(shortTitle)}</div>
         <div class="desk-fader-sub">DMX ${fx.addr}</div>
-        <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="${fx.name}">
+        <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="${escHtml(fx.name)}">
         <div class="desk-fader-val">${pct}%</div>
       `;
       const rng = cell.querySelector('input');
@@ -4089,7 +4104,7 @@ function renderDeskSelection() {
     const pct = Math.round((st.dimmer ?? 0) * 100);
     tile.innerHTML = `
       <div class="desk-fx-tile-head">
-        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${fx.name}</span>
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(fx.name)}</span>
         <span class="desk-fx-dot" style="background:${hex}"></span>
       </div>
       <div class="desk-fx-meta">
@@ -4217,8 +4232,8 @@ function renderDeskRawChannels() {
     row.className = 'desk-raw-row' + (hasOv ? ' overridden' : '');
     row.innerHTML = `
       <span class="badge-mono">Ch ${idx + 1} (${dmxAddr})</span>
-      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${roleLabel}">${roleLabel}</span>
-      <input type="range" min="0" max="255" value="${liveVal}" aria-label="DMX Kanal ${dmxAddr} ${roleLabel}">
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(roleLabel)}">${escHtml(roleLabel)}</span>
+      <input type="range" min="0" max="255" value="${liveVal}" aria-label="DMX Kanal ${dmxAddr} ${escHtml(roleLabel)}">
       <span class="badge-mono" data-desk-raw-idx="${dmxIdx}">${liveVal}</span>
     `;
     const rng = row.querySelector('input');
@@ -4248,7 +4263,7 @@ function renderDeskScenes() {
     const keyHint = idx < 9 ? `Taste ${idx + 1}` : (idx === 9 ? 'Taste 0' : `#${idx + 1}`);
     btn.innerHTML = `
       <span class="desk-scene-num">${keyHint}</span>
-      <span>${sc.name}</span>
+      <span>${escHtml(sc.name)}</span>
     `;
     btn.addEventListener('click', () => triggerDeskRecallScene(sc));
     grid.appendChild(btn);
@@ -4564,7 +4579,7 @@ function renderShowDeskAll() {
     const name = (inp?.value || '').trim() || `Szene ${showDesk.scenes.length + 1}`;
     const sc = showDesk.saveNewScene(name, engine.fixtures);
     if (inp) inp.value = '';
-    persistConcertScenes();
+    persistDeskScenes();
     renderDeskScenes();
     showToast(`Szene „${sc.name}“ gespeichert`);
   });
@@ -4572,7 +4587,7 @@ function renderShowDeskAll() {
   document.getElementById('deskMoveSceneLeftBtn')?.addEventListener('click', () => {
     if (!showDesk.activeSceneId) { showToast('Bitte zuerst eine Szene auswählen'); return; }
     if (showDesk.moveScene(showDesk.activeSceneId, -1)) {
-      persistConcertScenes();
+      persistDeskScenes();
       renderDeskScenes();
     }
   });
@@ -4580,7 +4595,7 @@ function renderShowDeskAll() {
   document.getElementById('deskMoveSceneRightBtn')?.addEventListener('click', () => {
     if (!showDesk.activeSceneId) { showToast('Bitte zuerst eine Szene auswählen'); return; }
     if (showDesk.moveScene(showDesk.activeSceneId, 1)) {
-      persistConcertScenes();
+      persistDeskScenes();
       renderDeskScenes();
     }
   });
@@ -4592,7 +4607,7 @@ function renderShowDeskAll() {
     if (!nextName || !nextName.trim()) return;
     const sc = showDesk.renameScene(showDesk.activeSceneId, nextName);
     if (sc) {
-      persistConcertScenes();
+      persistDeskScenes();
       renderDeskScenes();
       showToast(`Szene umbenannt in „${sc.name}“`);
     }
@@ -4605,7 +4620,7 @@ function renderShowDeskAll() {
     }
     const sc = showDesk.overwriteScene(showDesk.activeSceneId, engine.fixtures);
     if (sc) {
-      persistConcertScenes();
+      persistDeskScenes();
       renderDeskScenes();
       showToast(`Szene „${sc.name}“ aktualisiert`);
     }
@@ -4618,7 +4633,7 @@ function renderShowDeskAll() {
     }
     const sc = showDesk.scenes.find(s => s.id === showDesk.activeSceneId);
     showDesk.deleteScene(showDesk.activeSceneId);
-    persistConcertScenes();
+    persistDeskScenes();
     renderDeskScenes();
     showToast(`Szene „${sc?.name || ''}“ gelöscht`);
   });
@@ -4626,7 +4641,7 @@ function renderShowDeskAll() {
   document.getElementById('deskResetScenesBtn')?.addEventListener('click', () => {
     if (!window.confirm('Alle Szenen auf die 8 Standard-Vorlagen zurücksetzen?')) return;
     showDesk.resetDefaultScenes();
-    persistConcertScenes();
+    persistDeskScenes();
     renderDeskScenes();
     showToast('Standard-Szenen wiederhergestellt');
   });

@@ -217,5 +217,15 @@
     "channels": [
       { "role": "fog" }
     ]
+  },
+  {
+    "id": "dimmer_1ch",
+    "manufacturer": "Generic",
+    "name": "Single Channel Dimmer (1ch)",
+    "category": "strobe",
+    "visualType": 8,
+    "channels": [
+      { "role": "dimmer" }
+    ]
   }
 ]

@@ -1,8 +1,16 @@
 {
   "name": "taktlux",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "GPL-3.0-only",
-  "description": "TaktLux — Open-Source Audio-Reactive DJ Lightshow, DMX & Visual Controller (USB-DMX, Art-Net, Wolfmix OS2L/MIDI)",
+  "description": "TaktLux — Open-Source Audio-Reactive DJ Lightshow, Live DMX Lighting Desk & Visual Controller (USB-DMX, Art-Net, sACN, Wolfmix OS2L/MIDI)",
+  "homepage": "https://github.com/Henrik2004/TaktLux",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Henrik2004/TaktLux.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Henrik2004/TaktLux/issues"
+  },
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

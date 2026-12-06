@@ -1,0 +1,32 @@
+[
+  {
+    "id": "futurelight_dmh300_21ch",
+    "manufacturer": "Futurelight",
+    "name": "DMH-300 CMY Spot/Wash (21ch)",
+    "category": "head",
+    "visualType": 9,
+    "channels": [
+      { "role": "pan" },
+      { "role": "pan_fine" },
+      { "role": "tilt" },
+      { "role": "tilt_fine" },
+      { "role": "speed" },
+      { "role": "dimmer" },
+      { "role": "shutter", "value": 255 },
+      { "role": "color_wheel" },
+      { "role": "cyan" },
+      { "role": "magenta" },
+      { "role": "yellow" },
+      { "role": "cto" },
+      { "role": "gobo" },
+      { "role": "fixed", "value": 0 },
+      { "role": "gobo_rot" },
+      { "role": "prism" },
+      { "role": "focus" },
+      { "role": "zoom" },
+      { "role": "frost" },
+      { "role": "iris", "value": 255 },
+      { "role": "control" }
+    ]
+  }
+]

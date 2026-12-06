@@ -216,7 +216,7 @@ export function buildPresetRig(name) {
   };
   const add = (t, x, y, a, extra = {}) => {
     const m = profMeta[t] || profMeta[1];
-    const dmxEnabled = extra.dmxEnabled !== undefined ? extra.dmxEnabled : (name === 'mobile_dj' || name === 'mein_rig' || name === 'minimal');
+    const dmxEnabled = extra.dmxEnabled !== undefined ? extra.dmxEnabled : (name === 'mobile_dj' || name === 'live_stage' || name === 'minimal');
     const addr = extra.addr || nextAddr;
     if (dmxEnabled && !extra.addr) nextAddr = Math.min(500, nextAddr + (extra.ch || m.ch));
     fx.push({
@@ -241,22 +241,21 @@ export function buildPresetRig(name) {
     });
   };
 
-  if (name === 'concert_wolfmix') {
-    // Konzert-Setup (Front-Traverse): 4x UP-B200M 5R (A), 2x DMH 300 (B), 1x Ignition Co6 Mitte (C), 6x Frontlicht-Dimmer (D)
-    add(0, 0.14, 0.14, 90, { id: 'b200_1', name: 'UP-B200M 5R #1', profileId: 'up_b200m_5r_18ch', addr: 1,  dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(0, 0.41, 0.14, 90, { id: 'b200_2', name: 'UP-B200M 5R #2', profileId: 'up_b200m_5r_18ch', addr: 19, dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(0, 0.59, 0.14, 90, { id: 'b200_3', name: 'UP-B200M 5R #3', profileId: 'up_b200m_5r_18ch', addr: 37, dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(0, 0.86, 0.14, 90, { id: 'b200_4', name: 'UP-B200M 5R #4', profileId: 'up_b200m_5r_18ch', addr: 55, dmxEnabled: true, group: 'head', deskGroup: 'A' });
-    add(9, 0.30, 0.16, 90, { id: 'dmh_1',  name: 'DMH 300 #1',     profileId: 'futurelight_dmh300_21ch', addr: 73, dmxEnabled: true, group: 'head', deskGroup: 'B' });
-    add(9, 0.70, 0.16, 90, { id: 'dmh_2',  name: 'DMH 300 #2',     profileId: 'futurelight_dmh300_21ch', addr: 94, dmxEnabled: true, group: 'head', deskGroup: 'B' });
-    add(1, 0.50, 0.12, 90, { id: 'co6_1',  name: 'Co6 LED Flood IP65', profileId: 'ignition_co6_6ch', addr: 129, dmxEnabled: true, group: 'wash', deskGroup: 'C' });
-    add(8, 0.19, 0.08, 90, { id: 'dim_1',  name: 'Frontlicht 1 (Ch 115)', profileId: 'dimmer_1ch', addr: 115, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.33, 0.08, 90, { id: 'dim_2',  name: 'Frontlicht 2 (Ch 116)', profileId: 'dimmer_1ch', addr: 116, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.45, 0.08, 90, { id: 'dim_3',  name: 'Frontlicht 3 (Ch 117)', profileId: 'dimmer_1ch', addr: 117, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.55, 0.08, 90, { id: 'dim_4',  name: 'Frontlicht 4 (Ch 118)', profileId: 'dimmer_1ch', addr: 118, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.67, 0.08, 90, { id: 'dim_5',  name: 'Frontlicht 5 (Ch 119)', profileId: 'dimmer_1ch', addr: 119, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-    add(8, 0.81, 0.08, 90, { id: 'dim_6',  name: 'Frontlicht 6 (Ch 120)', profileId: 'dimmer_1ch', addr: 120, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
-  } else if (name === 'mobile_dj' || name === 'mein_rig') {
+  if (name === 'live_stage') {
+    // Generic Live Stage / Show Rig: 4x Beam MH (A), 2x Spot MH (B), 2x RGBW Wash (C), 4x Front Dimmer (D)
+    add(0, 0.14, 0.14, 90, { id: 'beam_1', name: 'Beam MH 1', profileId: 'moving_head', addr: 1,  dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(0, 0.40, 0.14, 90, { id: 'beam_2', name: 'Beam MH 2', profileId: 'moving_head', addr: 9,  dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(0, 0.60, 0.14, 90, { id: 'beam_3', name: 'Beam MH 3', profileId: 'moving_head', addr: 17, dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(0, 0.86, 0.14, 90, { id: 'beam_4', name: 'Beam MH 4', profileId: 'moving_head', addr: 25, dmxEnabled: true, group: 'head', deskGroup: 'A' });
+    add(9, 0.28, 0.16, 90, { id: 'spot_1', name: 'Spot MH 1', profileId: 'moving_head_spot_14', addr: 33, dmxEnabled: true, group: 'head', deskGroup: 'B' });
+    add(9, 0.72, 0.16, 90, { id: 'spot_2', name: 'Spot MH 2', profileId: 'moving_head_spot_14', addr: 47, dmxEnabled: true, group: 'head', deskGroup: 'B' });
+    add(1, 0.36, 0.12, 90, { id: 'wash_1', name: 'Wash / Flood 1', profileId: 'rgbw_par', addr: 61, dmxEnabled: true, group: 'wash', deskGroup: 'C' });
+    add(1, 0.64, 0.12, 90, { id: 'wash_2', name: 'Wash / Flood 2', profileId: 'rgbw_par', addr: 66, dmxEnabled: true, group: 'wash', deskGroup: 'C' });
+    add(8, 0.22, 0.08, 90, { id: 'dim_1',  name: 'Front Dimmer 1', profileId: 'dimmer_1ch', addr: 71, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.41, 0.08, 90, { id: 'dim_2',  name: 'Front Dimmer 2', profileId: 'dimmer_1ch', addr: 72, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.59, 0.08, 90, { id: 'dim_3',  name: 'Front Dimmer 3', profileId: 'dimmer_1ch', addr: 73, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+    add(8, 0.78, 0.08, 90, { id: 'dim_4',  name: 'Front Dimmer 4', profileId: 'dimmer_1ch', addr: 74, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
+  } else if (name === 'mobile_dj') {
     // Mobile DJ Setup: 4x Wash Moving Heads + KLS 4er-Bar + Center Effekt + Halogen-Blinder
     add(0, 0.28, 0.66, 285, { id: 'mh1', name: 'Wash MH 1 (Links Außen)',  addr: 17, dmxEnabled: true });
     add(0, 0.39, 0.66, 275, { id: 'mh2', name: 'Wash MH 2 (Links Innen)',  addr: 25, dmxEnabled: true });

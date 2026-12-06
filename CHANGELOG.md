@@ -2,6 +2,15 @@
 
 All notable changes to **TaktLux** are documented in this file.
 
+## [1.2.0] - 2026-12-06
+
+### Added
+- **SHOW Mode — Manual Live Lighting Desk (`AUTO | SHOW | EDITOR | SETUP`):** Full manual & hybrid lighting console for any DMX rig, featuring Grand Master, Group A/B/C/D masters (with Mute, Hold-Flash & Select), automatic 1-channel dimmer fader bank, multi-mode fixture selection (All, Group, Type/Model, Odd/Even, Individual), 16 color swatches + free color picker + White/CTO/Color Wheel, Pan/Tilt XY pad with position presets & movement FX, Optics controls (Zoom, Focus, Frost, Iris, Gobo/Prism + rotation), and direct **Raw DMX Channel Overrides**.
+- **SHOW Mode Scene / Cue Management & Crossfade:** 8 neutral default scenes with smooth crossfade times (`0s`–`5s`), toggle-off / release fade, plus live save, rename, reorder (`◀` / `▶`), overwrite, delete, reset, `.taktlux.json` project export/import, and real-time PC ↔ Smartphone Wi-Fi sync.
+- **Open Fixture Library (OFL) Online Search:** Search the complete Open Fixture Library catalog directly from the Fixture Builder modal by manufacturer or fixture name with local 24h index caching, mode preview, and 1-click import to the stage.
+- **Extended DMX Channel Roles & Fixture Profiles:** Added support for subtractive CMY (`cyan`, `magenta`, `yellow`), `cto`, mechanical `shutter`, `focus`, `frost`, `iris`, `gobo_rot`, `prism`, `prism_rot`, `control`, and multi-effect roles (`fx_speed`, `fx_rotation`, `fx_program`), plus new generic `dimmer_1ch` and hardware fixture profiles (`showtec-dominator`, `up-b200m`, `futurelight-dmh300`, `ignition-co6`) and a neutral `live_stage` preset rig.
+- **Native Windows FTDI D2XX USB-DMX Driver Path:** `dmx-bridge.py` now automatically uses `ftd2xx.dll` (2 ms latency timer, rock-solid 25 Hz DMX512-A framing, zero VCP jitter) when available on Windows, with automatic fallback to Win32 `kernel32.dll` and POSIX `pyserial`.
+
 ## [1.1.0] - 2026-12-04
 
 ### Added
