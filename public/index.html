@@ -891,6 +891,7 @@
             <input type="range" id="slSens" min="0" max="100" value="55">
             <output id="outSens">55%</output>
           </label>
+          <div class="hint-box" id="audioHintBox" hidden style="margin-top:12px" role="status" aria-live="polite"></div>
         </div>
       </div>
 
@@ -1047,6 +1048,19 @@
             <div class="row-inline">
               <button type="button" class="btn-sm" id="lanCopyBackdropBtn" data-i18n="lan.copy_backdrop">Beamer-URL kopieren</button>
               <button type="button" class="btn-sm" id="lanCopyVisualBtn" data-i18n="lan.copy_visual">Bühnen-URL kopieren</button>
+            </div>
+          </div>
+
+          <div class="lan-security-block">
+            <label class="toggle-item">
+              <input type="checkbox" id="lanAuthToggle" checked>
+              <span data-i18n="lan.security_toggle">WLAN-Zugriffsschutz (PIN &amp; QR-Token)</span>
+            </label>
+            <div class="lan-pin-row" id="lanPinRow">
+              <span class="lan-pin-label" data-i18n="lan.pin_label">PIN:</span>
+              <code class="lan-pin-code" id="lanPinCode">------</code>
+              <button type="button" class="btn-sm" id="lanCopyPinBtn" data-i18n="lan.pin_copy">PIN kopieren</button>
+              <button type="button" class="btn-sm" id="lanRotatePinBtn" data-i18n="lan.pin_rotate">Neu generieren</button>
             </div>
           </div>
         </div>
@@ -1206,6 +1220,28 @@
         <h2 class="card-title" style="margin-bottom:6px" data-i18n="bld.saved_profiles">Eigene / importierte Profile</h2>
         <div id="customProfilesList" class="row-inline"></div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Native PIN / Token Access Protection Modal Dialog -->
+  <dialog id="authPinDialog" class="auth-dialog" aria-labelledby="auth-title" closedby="none">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="auth-title" data-i18n="auth.title">TAKTLUX — Zugriff geschützt</h1>
+      </div>
+      <p class="muted-copy" data-i18n="auth.desc">
+        Gib die 6-stellige WLAN-PIN vom PC-Dashboard (oder den Token) ein, oder scanne den QR-Code unter „Handy / WLAN“.
+      </p>
+      <form id="authPinForm" class="auth-form" autocomplete="off">
+        <label class="inspector-field">
+          <span data-i18n="auth.pin_label">WLAN-PIN oder Token</span>
+          <input type="password" id="authPinInput" class="auth-pin-input" inputmode="numeric" autocomplete="one-time-code" data-i18n-placeholder="auth.pin_ph" placeholder="6-stellige PIN eingeben..." required autofocus>
+        </label>
+        <div class="auth-error" id="authPinError" role="alert" aria-live="assertive"></div>
+        <div class="row-inline" style="justify-content:flex-end">
+          <button type="submit" class="btn-primary" id="authPinSubmitBtn" data-i18n="auth.submit">Freischalten</button>
+        </div>
+      </form>
     </div>
   </dialog>
 

@@ -525,43 +525,99 @@ export class ShowEngine {
 
   async startMicAudio(deviceId = '') {
     this.stopAudio();
-    const constraints = {
-      audio: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-      video: false,
-    };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    this._attachStream(stream, 'mic');
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const preCtx = AudioCtx ? new AudioCtx({ latencyHint: 'interactive' }) : null;
+    try {
+      const constraints = {
+        audio: {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+        video: false,
+      };
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      await this._attachStream(stream, 'mic', preCtx);
+    } catch (err) {
+      if (preCtx) { try { preCtx.close(); } catch (_) {} }
+      throw err;
+    }
   }
 
   async startSystemAudio() {
     this.stopAudio();
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: 160, height: 90, frameRate: 5 },
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
-    const audioTracks = stream.getAudioTracks();
-    if (!audioTracks.length) {
-      stream.getTracks().forEach(t => t.stop());
-      throw new Error('Kein System-Audio freigegeben! Bitte im Teilen-Dialog „Systemaudio teilen“ anhaken.');
+    const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+    const isFirefox = /firefox/i.test(ua);
+    const isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(ua);
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const preCtx = AudioCtx ? new AudioCtx({ latencyHint: 'interactive' }) : null;
+
+    const primaryOpts = isFirefox
+      ? { video: true, audio: true }
+      : {
+          video: { width: 160, height: 90, frameRate: 5 },
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+          systemAudio: 'include',
+          windowAudio: 'window',
+          selfBrowserSurface: 'exclude',
+          surfaceSwitching: 'include',
+        };
+
+    let stream;
+    try {
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia(primaryOpts);
+      } catch (err) {
+        if (err && (err.name === 'OverconstrainedError' || err.name === 'TypeError')) {
+          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        } else {
+          throw err;
+        }
+      }
+
+      const audioTracks = stream.getAudioTracks();
+      if (!audioTracks.length) {
+        stream.getTracks().forEach(t => t.stop());
+        if (isFirefox) {
+          throw new Error('Firefox unterstützt aktuell kein System-/App-Audio über Bildschirmfreigabe. Nutze Chrome/Edge oder wähle „Audio-Eingang / Line-In“ (z. B. Stereo Mix / VB-Cable).');
+        }
+        if (isSafari) {
+          throw new Error('Safari unterstützt kein System-Audio über Bildschirmfreigabe. Nutze Chrome/Edge oder wähle „Audio-Eingang / Line-In“ (z. B. BlackHole).');
+        }
+        throw new Error('Kein System-Audio freigegeben! Bitte im Teilen-Dialog „Systemaudio teilen“ oder „Tab-/App-Audio teilen“ anhaken.');
+      }
+
+      if (isFirefox) {
+        // In Firefox, stopping the video track can terminate the display capture session.
+        stream.getVideoTracks().forEach(t => { t.enabled = false; });
+        this._rawDisplayStream = stream;
+      } else {
+        // Keep only audio tracks on Chromium to save GPU/CPU
+        stream.getVideoTracks().forEach(t => t.stop());
+      }
+
+      const audioOnly = new MediaStream(audioTracks);
+      await this._attachStream(audioOnly, 'system', preCtx);
+    } catch (err) {
+      if (preCtx && this.audioCtx !== preCtx) {
+        try { preCtx.close(); } catch (_) {}
+      }
+      throw err;
     }
-    // Keep only audio tracks to save GPU/CPU
-    stream.getVideoTracks().forEach(t => t.stop());
-    const audioOnly = new MediaStream(audioTracks);
-    this._attachStream(audioOnly, 'system');
   }
 
-  _attachStream(stream, mode) {
+  async _attachStream(stream, mode, existingCtx = null) {
     this.mediaStream = stream;
-    this.audioCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    this.audioCtx = existingCtx || new AudioCtx({ latencyHint: 'interactive' });
+    if (this.audioCtx.state === 'suspended') {
+      try { await this.audioCtx.resume(); } catch (_) {}
+    }
     this.analyser = this.audioCtx.createAnalyser();
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.15;
@@ -570,12 +626,17 @@ export class ShowEngine {
     this.freqData = new Float32Array(this.analyser.frequencyBinCount);
     this.timeData = new Float32Array(this.analyser.fftSize);
     this.audioMode = mode;
+    if (typeof this.onAudioModeChanged === 'function') this.onAudioModeChanged(mode);
     stream.getAudioTracks()[0].addEventListener('ended', () => {
       if (this.audioMode === mode) this.useDemoMode();
     });
   }
 
   stopAudio() {
+    if (this._rawDisplayStream) {
+      this._rawDisplayStream.getTracks().forEach(t => t.stop());
+      this._rawDisplayStream = null;
+    }
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach(t => t.stop());
       this.mediaStream = null;
@@ -596,6 +657,7 @@ export class ShowEngine {
     this.demoBpm = bpm;
     this.audioMode = 'demo';
     if (!this.settings.bpmLock) this.bpm = bpm;
+    if (typeof this.onAudioModeChanged === 'function') this.onAudioModeChanged('demo');
   }
 
   setRunning(on) {

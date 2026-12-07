@@ -91,9 +91,17 @@
     window.addEventListener('resize', syncSize);
     syncSize();
 
-    // Load saved logo if present
-    fetch('/api/config').then(r => r.json()).then(cfg => {
-      if (cfg.logoUrl) renderer.setLogo(cfg.logoUrl);
+    // Load saved logo if present (and surface auth hint if opened over LAN without token)
+    let authBlocked = false;
+    fetch('/api/config').then(r => {
+      if (r.status === 401) {
+        authBlocked = true;
+        statusEl.textContent = 'Zugriff geschützt — Bühnen-URL mit Token oder QR-Code nutzen';
+        return null;
+      }
+      return r.ok ? r.json() : null;
+    }).then(cfg => {
+      if (cfg?.logoUrl) renderer.setLogo(cfg.logoUrl);
     }).catch(() => {});
 
     // WebSocket sync to Dashboard
@@ -102,6 +110,7 @@
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${location.host}`);
       ws.addEventListener('open', () => {
+        authBlocked = false;
         ws.send(JSON.stringify({ type: 'hello', role: 'visual' }));
         dot.classList.add('live');
         statusEl.textContent = 'Sync aktiv (Doppelklick = Vollbild)';
@@ -120,8 +129,10 @@
       });
       ws.addEventListener('close', () => {
         dot.classList.remove('live');
-        statusEl.textContent = 'Standalone Demo (Suche Dashboard...)';
-        setTimeout(connectWs, 1500);
+        statusEl.textContent = authBlocked
+          ? 'Zugriff geschützt — Bühnen-URL mit Token oder QR-Code nutzen'
+          : 'Standalone Demo (Suche Dashboard...)';
+        setTimeout(connectWs, authBlocked ? 4000 : 1500);
       });
     }
     connectWs();

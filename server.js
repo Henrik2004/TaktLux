@@ -30,6 +30,19 @@ const OFL_CACHE_FILE = path.join(DATA_DIR, 'ofl-index-cache.json');
 const OFL_RAW_BASE = 'https://raw.githubusercontent.com/OpenLightingProject/open-fixture-library/master';
 const OFL_TREE_API = 'https://api.github.com/repos/OpenLightingProject/open-fixture-library/git/trees/master?recursive=1';
 const OFL_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const REQUIRE_AUTH_ENV = /^(1|true|yes)$/i.test(String(process.env.TAKTLUX_REQUIRE_AUTH || ''));
+const EXTRA_ALLOWED_ORIGINS = new Set(
+  String(process.env.TAKTLUX_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+);
+const COMPARE_KEY = crypto.randomBytes(32);
+const SESSION_COOKIE_NAME = 'taktlux_session';
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const AUTH_MAX_FAILURES = 10;
+const AUTH_WINDOW_MS = 5 * 60 * 1000;
+const MAX_WS_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
 if (!fs.existsSync(DATA_DIR)) {
   try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (_) {}
@@ -137,10 +150,32 @@ function defaultConfig() {
     liveCues: null,
     deskScenes: null,
     logoUrl: '',
+    security: {
+      enabled: true,
+      requireLocal: false,
+      pin: '',
+      token: '',
+    },
   };
 }
 
+function generatePin() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+function generateToken() {
+  return crypto.randomBytes(16).toString('base64url');
+}
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const ha = crypto.createHmac('sha256', COMPARE_KEY).update(a).digest();
+  const hb = crypto.createHmac('sha256', COMPARE_KEY).update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
 let appConfig = defaultConfig();
+let configNeedsSave = false;
 try {
   if (fs.existsSync(CONFIG_FILE)) {
     const loaded = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
@@ -158,10 +193,28 @@ try {
         cc: { ...defaultConfig().midi.cc, ...((loaded.midi && loaded.midi.cc) || {}) },
       },
       show: { ...defaultConfig().show, ...(loaded.show || {}) },
+      security: { ...defaultConfig().security, ...(loaded.security || {}) },
     };
   }
 } catch (err) {
   console.warn('[config] could not read config.json, using defaults:', err.message);
+}
+
+if (!appConfig.security || typeof appConfig.security !== 'object') {
+  appConfig.security = defaultConfig().security;
+  configNeedsSave = true;
+}
+if (typeof appConfig.security.enabled !== 'boolean') {
+  appConfig.security.enabled = true;
+  configNeedsSave = true;
+}
+if (!/^\d{6}$/.test(String(appConfig.security.pin || ''))) {
+  appConfig.security.pin = generatePin();
+  configNeedsSave = true;
+}
+if (typeof appConfig.security.token !== 'string' || appConfig.security.token.length < 16) {
+  appConfig.security.token = generateToken();
+  configNeedsSave = true;
 }
 
 function saveConfig() {
@@ -170,6 +223,193 @@ function saveConfig() {
   } catch (err) {
     console.warn('[config] save error:', err.message);
   }
+}
+
+if (configNeedsSave) {
+  saveConfig();
+}
+
+function getActivePin() {
+  const envPin = String(process.env.TAKTLUX_PIN || '').trim();
+  return envPin || String(appConfig.security.pin || '');
+}
+
+function getActiveToken() {
+  const envTok = String(process.env.TAKTLUX_TOKEN || '').trim();
+  return envTok || String(appConfig.security.token || '');
+}
+
+function getPublicConfig() {
+  const { security, ...rest } = appConfig;
+  return {
+    ...rest,
+    security: {
+      enabled: Boolean(security?.enabled),
+      requireLocal: Boolean(REQUIRE_AUTH_ENV || security?.requireLocal),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Origin Validation, Session Auth & Rate Limiting
+// ---------------------------------------------------------------------------
+const authSessions = new Map(); // sid -> { createdAt, expiresAt }
+const authFailures = new Map(); // ip -> { count, resetAt }
+
+function getAllowedHostnames() {
+  const hosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+  const hn = os.hostname().toLowerCase();
+  if (hn) {
+    hosts.add(hn);
+    hosts.add(`${hn}.local`);
+  }
+  const ifaces = os.networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    if (!Array.isArray(entries)) continue;
+    for (const info of entries) {
+      if (!info || !info.address) continue;
+      const addr = info.address.toLowerCase();
+      hosts.add(addr);
+      if (addr.includes(':')) hosts.add(`[${addr}]`);
+    }
+  }
+  return hosts;
+}
+
+function isAllowedOrigin(originHeader, req) {
+  if (typeof originHeader !== 'string' || !originHeader) return false;
+  if (EXTRA_ALLOWED_ORIGINS.has(originHeader)) return true;
+
+  let parsed;
+  try {
+    parsed = new URL(originHeader);
+  } catch (_) {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+
+  const reqHost = String(req.headers.host || '').trim().toLowerCase();
+  if (!reqHost || parsed.host.toLowerCase() !== reqHost) return false;
+
+  const originPort = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
+  if (originPort !== PORT) return false;
+
+  const allowedHosts = getAllowedHostnames();
+  return allowedHosts.has(parsed.hostname.toLowerCase());
+}
+
+function parseCookies(req) {
+  const out = {};
+  const header = req.headers.cookie;
+  if (typeof header !== 'string' || !header) return out;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+function isAuthRequiredForReq(req) {
+  if (!appConfig.security?.enabled) return false;
+  if (REQUIRE_AUTH_ENV || appConfig.security?.requireLocal) return true;
+  return !isLocalAddress(req.socket?.remoteAddress || '');
+}
+
+function getBearerOrHeaderToken(req) {
+  const headerTok = req.headers['x-taktlux-token'];
+  if (typeof headerTok === 'string' && headerTok.trim()) return headerTok.trim();
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return '';
+}
+
+function isRequestAuthenticated(req) {
+  if (!isAuthRequiredForReq(req)) return true;
+  const cookies = parseCookies(req);
+  const sid = cookies[SESSION_COOKIE_NAME];
+  if (sid) {
+    const sess = authSessions.get(sid);
+    if (sess && sess.expiresAt > Date.now()) {
+      return true;
+    }
+    if (sess) authSessions.delete(sid);
+  }
+  const tok = getBearerOrHeaderToken(req);
+  if (tok && safeEqual(tok, getActiveToken())) return true;
+  return false;
+}
+
+function isHttpsRequest(req) {
+  return Boolean(req.socket?.encrypted || String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https');
+}
+
+function createSessionCookie(req) {
+  const sid = crypto.randomBytes(24).toString('base64url');
+  const now = Date.now();
+  authSessions.set(sid, { createdAt: now, expiresAt: now + SESSION_TTL_MS });
+  const securePart = isHttpsRequest(req) ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${securePart}`;
+}
+
+function clearSessionCookie(req) {
+  const cookies = parseCookies(req);
+  const sid = cookies[SESSION_COOKIE_NAME];
+  if (sid) authSessions.delete(sid);
+  const securePart = isHttpsRequest(req) ? '; Secure' : '';
+  return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${securePart}`;
+}
+
+function getClientIp(req) {
+  return String(req.socket?.remoteAddress || 'unknown');
+}
+
+function isRateLimited(ip) {
+  const rec = authFailures.get(ip);
+  if (!rec) return false;
+  if (rec.resetAt <= Date.now()) {
+    authFailures.delete(ip);
+    return false;
+  }
+  return rec.count >= AUTH_MAX_FAILURES;
+}
+
+function recordAuthFailure(ip) {
+  const now = Date.now();
+  const rec = authFailures.get(ip);
+  if (!rec || rec.resetAt <= now) {
+    authFailures.set(ip, { count: 1, resetAt: now + AUTH_WINDOW_MS });
+  } else {
+    rec.count += 1;
+  }
+}
+
+function clearAuthFailures(ip) {
+  authFailures.delete(ip);
+}
+
+function disconnectUnauthenticatedWsClients() {
+  for (const c of Array.from(wsClients)) {
+    const needsAuth = appConfig.security?.enabled && (REQUIRE_AUTH_ENV || appConfig.security?.requireLocal || !c.isLocal);
+    if (needsAuth) {
+      try { c.socket.end(); } catch (_) {}
+      try { c.socket.destroy(); } catch (_) {}
+    }
+  }
+}
+
+function setSecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; object-src 'none'; base-uri 'none'");
+  res.setHeader('Vary', 'Origin, Sec-Fetch-Site, Sec-Fetch-Mode, Sec-Fetch-Dest');
 }
 
 // ---------------------------------------------------------------------------
@@ -221,7 +461,7 @@ function isLocalAddress(addr) {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 }
 
-function getNetworkInfo() {
+function getNetworkInfo(includeSecrets = false) {
   const ifaces = os.networkInterfaces();
   const candidates = [];
   const virtualRe = /(vethernet|wsl|docker|vbox|vmware|hyper-v|virtual|tailscale|wireguard|zerotier|hamachi|bluetooth|loopback|split|vpn|\btun\d*|\btap\d*)/i;
@@ -259,23 +499,40 @@ function getNetworkInfo() {
   candidates.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
   const best = candidates[0] || null;
   const lanEnabled = HOST !== '127.0.0.1' && HOST !== '::1' && HOST !== 'localhost';
+  const authEnabled = Boolean(appConfig.security?.enabled);
+  const token = includeSecrets ? getActiveToken() : '';
+  const tokenQuery = (includeSecrets && authEnabled && token) ? `?token=${encodeURIComponent(token)}` : '';
+  const primaryUrl = best ? `http://${best.ip}:${PORT}` : `http://localhost:${PORT}`;
 
-  return {
+  const out = {
     port: PORT,
     host: HOST,
     lanEnabled,
+    authEnabled,
     hostname: os.hostname(),
-    primaryUrl: best ? `http://${best.ip}:${PORT}` : `http://localhost:${PORT}`,
+    primaryUrl,
     urls: candidates.map((item, idx) => ({
       name: item.name,
       ip: item.ip,
       url: `http://${item.ip}:${PORT}`,
       backdropUrl: `http://${item.ip}:${PORT}/backdrop`,
       visualUrl: `http://${item.ip}:${PORT}/visual`,
+      ...(includeSecrets ? {
+        qrUrl: `http://${item.ip}:${PORT}/${tokenQuery}`,
+        backdropAuthUrl: `http://${item.ip}:${PORT}/backdrop${tokenQuery}`,
+        visualAuthUrl: `http://${item.ip}:${PORT}/visual${tokenQuery}`,
+      } : {}),
       recommended: idx === 0 && !item.isVirtual,
       isVirtual: item.isVirtual,
     })),
   };
+
+  if (includeSecrets) {
+    out.pin = getActivePin();
+    out.token = token;
+    out.qrUrl = `${primaryUrl}/${tokenQuery}`;
+  }
+  return out;
 }
 
 function broadcast(obj, exceptClient = null, roleFilter = null) {
@@ -318,54 +575,73 @@ function attachWebSocket(req, socket) {
   wsClients.add(client);
 
   // Send initial hardware status + latest state
-  wsSend(socket, JSON.stringify({ type: 'hw_status', status: getHardwareStatus() }));
+  wsSend(socket, JSON.stringify({ type: 'hw_status', status: getHardwareStatus(true) }));
   if (lastRigPayload) {
     wsSend(socket, lastRigPayload);
   }
 
   socket.on('data', (chunk) => {
-    client.buffer = Buffer.concat([client.buffer, chunk]);
-    while (client.buffer.length >= 2) {
-      const b0 = client.buffer[0];
-      const b1 = client.buffer[1];
-      const opcode = b0 & 0x0f;
-      const masked = (b1 & 0x80) !== 0;
-      let payloadLen = b1 & 0x7f;
-      let offset = 2;
-
-      if (payloadLen === 126) {
-        if (client.buffer.length < 4) return;
-        payloadLen = client.buffer.readUInt16BE(2);
-        offset = 4;
-      } else if (payloadLen === 127) {
-        if (client.buffer.length < 10) return;
-        payloadLen = Number(client.buffer.readBigUInt64BE(2));
-        offset = 10;
-      }
-
-      const maskLen = masked ? 4 : 0;
-      const totalLen = offset + maskLen + payloadLen;
-      if (client.buffer.length < totalLen) return;
-
-      let payload = client.buffer.subarray(offset + maskLen, totalLen);
-      if (masked) {
-        const mask = client.buffer.subarray(offset, offset + 4);
-        const unmasked = Buffer.allocUnsafe(payloadLen);
-        for (let i = 0; i < payloadLen; i++) {
-          unmasked[i] = payload[i] ^ mask[i & 3];
-        }
-        payload = unmasked;
-      }
-      client.buffer = client.buffer.subarray(totalLen);
-
-      if (opcode === 0x8) {
-        socket.end();
+    try {
+      if (client.buffer.length + chunk.length > MAX_WS_PAYLOAD_BYTES + 1024) {
+        socket.destroy();
         return;
-      } else if (opcode === 0x9) {
-        wsSendPong(socket, payload);
-      } else if (opcode === 0x1) {
-        handleWsMessage(client, payload.toString('utf8'));
       }
+      client.buffer = Buffer.concat([client.buffer, chunk]);
+      while (client.buffer.length >= 2) {
+        const b0 = client.buffer[0];
+        const b1 = client.buffer[1];
+        const opcode = b0 & 0x0f;
+        const masked = (b1 & 0x80) !== 0;
+        let payloadLen = b1 & 0x7f;
+        let offset = 2;
+
+        if (payloadLen === 126) {
+          if (client.buffer.length < 4) return;
+          payloadLen = client.buffer.readUInt16BE(2);
+          offset = 4;
+        } else if (payloadLen === 127) {
+          if (client.buffer.length < 10) return;
+          const bigLen = client.buffer.readBigUInt64BE(2);
+          if (bigLen > BigInt(MAX_WS_PAYLOAD_BYTES)) {
+            socket.destroy();
+            return;
+          }
+          payloadLen = Number(bigLen);
+          offset = 10;
+        }
+
+        if (payloadLen > MAX_WS_PAYLOAD_BYTES) {
+          socket.destroy();
+          return;
+        }
+
+        const maskLen = masked ? 4 : 0;
+        const totalLen = offset + maskLen + payloadLen;
+        if (client.buffer.length < totalLen) return;
+
+        let payload = client.buffer.subarray(offset + maskLen, totalLen);
+        if (masked) {
+          const mask = client.buffer.subarray(offset, offset + 4);
+          const unmasked = Buffer.allocUnsafe(payloadLen);
+          for (let i = 0; i < payloadLen; i++) {
+            unmasked[i] = payload[i] ^ mask[i & 3];
+          }
+          payload = unmasked;
+        }
+        client.buffer = client.buffer.subarray(totalLen);
+
+        if (opcode === 0x8) {
+          socket.end();
+          return;
+        } else if (opcode === 0x9) {
+          wsSendPong(socket, payload);
+        } else if (opcode === 0x1) {
+          handleWsMessage(client, payload.toString('utf8'));
+        }
+      }
+    } catch (err) {
+      console.warn('[ws] frame error:', err.message);
+      try { socket.destroy(); } catch (_) {}
     }
   });
 
@@ -693,7 +969,7 @@ function broadcastRoleState() {
   }
 }
 
-function getHardwareStatus() {
+function getHardwareStatus(includeSecrets = false) {
   let visualClients = 0;
   let dashboardClients = 0;
   let remoteClients = 0;
@@ -709,7 +985,7 @@ function getHardwareStatus() {
     dashboardClients,
     remoteClients,
     masterIsLocal: Boolean(masterClient?.isLocal),
-    network: getNetworkInfo(),
+    network: getNetworkInfo(includeSecrets),
     os2l: {
       enabled: appConfig.os2l.enabled,
       connected: os2lState.connected,
@@ -744,7 +1020,7 @@ function getHardwareStatus() {
 }
 
 function broadcastStatus() {
-  broadcast({ type: 'hw_status', status: getHardwareStatus() }, null, 'dashboard');
+  broadcast({ type: 'hw_status', status: getHardwareStatus(true) }, null, 'dashboard');
 }
 
 function handleWsMessage(client, raw) {
@@ -754,8 +1030,12 @@ function handleWsMessage(client, raw) {
   } catch (_) {
     return;
   }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+    return;
+  }
 
-  switch (msg.type) {
+  try {
+    switch (msg.type) {
     case 'hello':
       client.role = msg.role || 'unknown';
       if (msg.preferRemote) client.preferRemote = true;
@@ -881,9 +1161,9 @@ function handleWsMessage(client, raw) {
       break;
 
     case 'save_config':
-      if (msg.midi) appConfig.midi = { ...appConfig.midi, ...msg.midi };
-      if (msg.dmxPatch) appConfig.dmxPatch = msg.dmxPatch;
-      if (msg.show) appConfig.show = { ...appConfig.show, ...msg.show };
+      if (msg.midi && typeof msg.midi === 'object') appConfig.midi = { ...appConfig.midi, ...msg.midi };
+      if (Array.isArray(msg.dmxPatch)) appConfig.dmxPatch = msg.dmxPatch;
+      if (msg.show && typeof msg.show === 'object') appConfig.show = { ...appConfig.show, ...msg.show };
       if ('customFixtures' in msg) appConfig.customFixtures = msg.customFixtures;
       if (Array.isArray(msg.rigFixtures)) appConfig.rigFixtures = msg.rigFixtures;
       if (msg.savedRigs && typeof msg.savedRigs === 'object') appConfig.savedRigs = msg.savedRigs;
@@ -892,11 +1172,14 @@ function handleWsMessage(client, raw) {
       if (Array.isArray(msg.deskScenes)) appConfig.deskScenes = msg.deskScenes;
       else if (Array.isArray(msg.concertScenes)) appConfig.deskScenes = msg.concertScenes;
       saveConfig();
-      broadcast({ type: 'config_sync', config: appConfig }, client, 'dashboard');
+      broadcast({ type: 'config_sync', config: getPublicConfig() }, client, 'dashboard');
       break;
 
     default:
       break;
+    }
+  } catch (err) {
+    console.warn('[ws] message handler error:', err.message);
   }
 }
 
@@ -1138,250 +1421,504 @@ async function fetchOflFixtureByKey(rawKey, depth = 0) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const pathname = urlObj.pathname;
+  try {
+    setSecurityHeaders(res);
 
-  if (pathname === '/api/config' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(appConfig));
-    return;
-  }
-
-  if (pathname === '/api/config' && req.method === 'POST') {
+    let urlObj;
     try {
-      const body = JSON.parse((await readBody(req)).toString('utf8'));
-      appConfig = { ...appConfig, ...body };
-      saveConfig();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true }));
-    } catch (err) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err.message }));
-    }
-    return;
-  }
-
-  if (pathname === '/api/logo' && req.method === 'POST') {
-    try {
-      const body = JSON.parse((await readBody(req)).toString('utf8'));
-      const dataUrl = String(body.dataUrl || '');
-      const match = dataUrl.match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,(.+)$/);
-      if (!match) {
-        appConfig.logoUrl = '';
-        saveConfig();
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, logoUrl: '' }));
-        return;
-      }
-      const ext = match[1] === 'svg+xml' ? 'svg' : match[1] === 'jpeg' ? 'jpg' : match[1];
-      const fileName = `dj-logo.${ext}`;
-      const filePath = path.join(DATA_DIR, fileName);
-      fs.writeFileSync(filePath, Buffer.from(match[2], 'base64'));
-      appConfig.logoUrl = `/data/${fileName}?v=${Date.now()}`;
-      saveConfig();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, logoUrl: appConfig.logoUrl }));
-    } catch (err) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err.message }));
-    }
-    return;
-  }
-
-  if (pathname === '/api/fixtures' && req.method === 'GET') {
-    const custom = appConfig.customProfiles || {};
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({
-      builtin: builtinProfiles,
-      custom,
-      all: { ...builtinProfiles, ...custom },
-    }));
-    return;
-  }
-
-  if (pathname === '/api/fixtures' && req.method === 'POST') {
-    try {
-      const body = JSON.parse((await readBody(req)).toString('utf8'));
-      const prof = body.profile || body;
-      if (!prof || !prof.id || !Array.isArray(prof.channels) || !prof.channels.length) {
-        throw new Error('Ungültiges Fixture-Profil (id und channels erforderlich).');
-      }
-      if (!appConfig.customProfiles || typeof appConfig.customProfiles !== 'object') {
-        appConfig.customProfiles = {};
-      }
-      const cleanId = String(prof.id).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 64);
-      const saved = {
-        id: cleanId,
-        manufacturer: String(prof.manufacturer || 'Custom').slice(0, 64),
-        name: String(prof.name || cleanId).slice(0, 96),
-        category: String(prof.category || 'wash'),
-        visualType: Number.isFinite(prof.visualType) ? prof.visualType : 1,
-        source: prof.source || 'custom',
-        builtin: false,
-        channels: prof.channels.slice(0, 64).map(c => ({
-          role: String(c.role || 'fixed'),
-          ...(c.value !== undefined ? { value: Number(c.value) || 0 } : {}),
-          ...(c.segment !== undefined ? { segment: Number(c.segment) || 0 } : {}),
-        })),
-      };
-      appConfig.customProfiles[cleanId] = saved;
-      saveConfig();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, profile: saved }));
-    } catch (err) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err.message }));
-    }
-    return;
-  }
-
-  if (pathname.startsWith('/api/fixtures/') && req.method === 'DELETE') {
-    const id = decodeURIComponent(pathname.slice('/api/fixtures/'.length));
-    if (appConfig.customProfiles && appConfig.customProfiles[id]) {
-      delete appConfig.customProfiles[id];
-      saveConfig();
-    }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
-  if (pathname === '/api/ofl/search' && req.method === 'GET') {
-    try {
-      const q = urlObj.searchParams.get('q') || '';
-      const mfr = urlObj.searchParams.get('mfr') || '';
-      const refresh = urlObj.searchParams.get('refresh') === '1';
-      const limit = Math.max(10, Math.min(120, Number(urlObj.searchParams.get('limit')) || 60));
-      const index = await getOflIndex(refresh);
-      const { totalMatches, results } = searchOflIndex(index, q, mfr, limit);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({
-        ok: true,
-        totalFixtures: index.fixtures.length,
-        totalMatches,
-        cachedAt: index.cachedAt,
-        stale: Boolean(index.stale),
-        warning: index.warning || null,
-        manufacturers: index.manufacturers,
-        results,
-      }));
-    } catch (err) {
-      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: false, error: `Open Fixture Library nicht erreichbar: ${err.message}` }));
-    }
-    return;
-  }
-
-  if (pathname === '/api/ofl/fixture' && req.method === 'GET') {
-    try {
-      const key = urlObj.searchParams.get('key') || '';
-      const ofl = await fetchOflFixtureByKey(key);
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, key: ofl.oflKey || key, ofl }));
-    } catch (err) {
-      const status = /Ungültiger OFL/.test(err.message) ? 400 : 502;
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: false, error: err.message }));
-    }
-    return;
-  }
-
-  if (pathname === '/api/project/export' && req.method === 'GET') {
-    const bundle = {
-      format: 'taktlux-project',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      show: appConfig.show,
-      rigFixtures: appConfig.rigFixtures,
-      savedRigs: appConfig.savedRigs,
-      customProfiles: appConfig.customProfiles,
-      liveCues: appConfig.liveCues,
-      deskScenes: appConfig.deskScenes || appConfig.concertScenes || null,
-      midi: appConfig.midi,
-      os2l: appConfig.os2l,
-      artnet: appConfig.artnet,
-      sacn: appConfig.sacn,
-    };
-    res.writeHead(200, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="show.taktlux.json"',
-    });
-    res.end(JSON.stringify(bundle, null, 2));
-    return;
-  }
-
-  if (pathname === '/api/project/import' && req.method === 'POST') {
-    try {
-      const body = JSON.parse((await readBody(req)).toString('utf8'));
-      if (!body || typeof body !== 'object') throw new Error('Ungültige Projektdatei');
-      if (body.show) appConfig.show = { ...appConfig.show, ...body.show };
-      if (Array.isArray(body.rigFixtures)) appConfig.rigFixtures = body.rigFixtures;
-      if (body.savedRigs && typeof body.savedRigs === 'object') appConfig.savedRigs = { ...appConfig.savedRigs, ...body.savedRigs };
-      if (body.customProfiles && typeof body.customProfiles === 'object') appConfig.customProfiles = { ...appConfig.customProfiles, ...body.customProfiles };
-      if (Array.isArray(body.liveCues)) appConfig.liveCues = body.liveCues;
-      if (Array.isArray(body.deskScenes)) appConfig.deskScenes = body.deskScenes;
-      else if (Array.isArray(body.concertScenes)) appConfig.deskScenes = body.concertScenes;
-      if (body.midi) appConfig.midi = { ...appConfig.midi, ...body.midi };
-      if (body.os2l) appConfig.os2l = { ...appConfig.os2l, ...body.os2l };
-      if (body.artnet) appConfig.artnet = { ...appConfig.artnet, ...body.artnet };
-      if (body.sacn) appConfig.sacn = { ...appConfig.sacn, ...body.sacn };
-      saveConfig();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, config: appConfig }));
-    } catch (err) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err.message }));
-    }
-    return;
-  }
-
-  if (pathname === '/api/status' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(getHardwareStatus()));
-    return;
-  }
-
-  if (pathname === '/api/network' && req.method === 'GET') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(getNetworkInfo()));
-    return;
-  }
-
-  // Serve uploaded logo from data/
-  if (pathname.startsWith('/data/')) {
-    const safeName = path.basename(pathname);
-    const fp = path.join(DATA_DIR, safeName);
-    if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
-      const ext = path.extname(fp).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-      fs.createReadStream(fp).pipe(res);
+      urlObj = new URL(req.url, `http://${req.headers.host || `localhost:${PORT}`}`);
+    } catch (_) {
+      res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'Ungültige Anfrage-URL.' }));
       return;
     }
-  }
+    const pathname = urlObj.pathname;
+    const method = (req.method || 'GET').toUpperCase();
+    const isStateChanging = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 
-  // Route /visual -> public/visual.html, /backdrop or /wall -> public/backdrop.html, / -> public/index.html
-  let relPath = pathname === '/' ? 'index.html'
-    : pathname === '/visual' ? 'visual.html'
-    : (pathname === '/backdrop' || pathname === '/wall') ? 'backdrop.html'
-    : pathname.replace(/^\/+/, '');
-  const fullPath = path.resolve(PUBLIC_DIR, relPath);
-  if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Not found');
-    return;
-  }
+    // 1. Strict Origin / Fetch-Metadata / Referer validation (blocks cross-origin & CSWSH/CSRF)
+    if (req.headers.origin !== undefined) {
+      if (!isAllowedOrigin(req.headers.origin, req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Fremde Herkunft (Origin) abgewiesen.' }));
+        return;
+      }
+    } else if (isStateChanging && req.headers.referer) {
+      let refOrigin = '';
+      try {
+        refOrigin = new URL(req.headers.referer).origin;
+      } catch (_) {}
+      if (!refOrigin || !isAllowedOrigin(refOrigin, req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Fremde Herkunft (Referer) abgewiesen.' }));
+        return;
+      }
+    }
 
-  const ext = path.extname(fullPath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-  fs.createReadStream(fullPath).pipe(res);
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    const fetchMode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
+    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+      const isSafeNavigation = method === 'GET' && fetchMode === 'navigate' && !pathname.startsWith('/api/') && !pathname.startsWith('/data/');
+      if (!isSafeNavigation) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Cross-Site-Anfrage abgewiesen.' }));
+        return;
+      }
+    }
+
+    if (method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    // 2. QR-Code / Link Token Exchange on /, /backdrop, /wall, /visual -> HttpOnly session cookie + clean redirect
+    if (method === 'GET' && urlObj.searchParams.has('token') && (pathname === '/' || pathname === '/backdrop' || pathname === '/wall' || pathname === '/visual')) {
+      const ip = getClientIp(req);
+      const rawToken = String(urlObj.searchParams.get('token') || '').trim();
+      const cleanParams = new URLSearchParams(urlObj.searchParams);
+      cleanParams.delete('token');
+      const cleanQs = cleanParams.toString();
+      const redirectTo = cleanQs ? `${pathname}?${cleanQs}` : pathname;
+
+      if (isRateLimited(ip)) {
+        res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('Zu viele Fehlversuche. Bitte kurz warten.');
+        return;
+      }
+
+      const headers = {
+        Location: redirectTo,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      };
+      if (rawToken && safeEqual(rawToken, getActiveToken())) {
+        clearAuthFailures(ip);
+        headers['Set-Cookie'] = createSessionCookie(req);
+      } else if (rawToken) {
+        recordAuthFailure(ip);
+      }
+      res.writeHead(302, headers);
+      res.end();
+      return;
+    }
+
+    // 3. Public Auth Endpoints (Origin-protected above)
+    if (pathname === '/api/auth/status' && method === 'GET') {
+      const authenticated = isRequestAuthenticated(req);
+      const payload = {
+        enabled: Boolean(appConfig.security?.enabled),
+        requireLocal: Boolean(REQUIRE_AUTH_ENV || appConfig.security?.requireLocal),
+        authRequired: isAuthRequiredForReq(req),
+        authenticated,
+        isLocal: isLocalAddress(req.socket?.remoteAddress || ''),
+      };
+      if (authenticated) {
+        payload.pin = getActivePin();
+        payload.token = getActiveToken();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(payload));
+      return;
+    }
+
+    if (pathname === '/api/auth/login' && method === 'POST') {
+      const ip = getClientIp(req);
+      if (isRateLimited(ip)) {
+        res.writeHead(429, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'Zu viele Fehlversuche. Bitte kurz warten.' }));
+        return;
+      }
+      let body;
+      try {
+        body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8'));
+      } catch (_) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Ungültiges JSON.' }));
+        return;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Ungültige Anfrage.' }));
+        return;
+      }
+      const submittedPin = String(body.pin || '').replace(/\s+/g, '');
+      const submittedToken = String(body.token || '').trim();
+      const valid = (submittedPin && safeEqual(submittedPin, getActivePin()))
+        || (submittedToken && safeEqual(submittedToken, getActiveToken()));
+      if (!valid) {
+        recordAuthFailure(ip);
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'Ungültiger PIN oder Token.' }));
+        return;
+      }
+      clearAuthFailures(ip);
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Set-Cookie': createSessionCookie(req),
+      });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (pathname === '/api/auth/logout' && method === 'POST') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Set-Cookie': clearSessionCookie(req),
+      });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    // 4. Enforce PIN / Token Authentication for all protected /api/* and /data/* routes
+    if ((pathname.startsWith('/api/') || pathname.startsWith('/data/')) && !isRequestAuthenticated(req)) {
+      res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, authRequired: true, error: 'Zugriff geschützt — bitte PIN eingeben oder QR-Code scannen.' }));
+      return;
+    }
+
+    // 5. Authenticated Auth Management Endpoints
+    if (pathname === '/api/auth/rotate' && method === 'POST') {
+      appConfig.security.pin = generatePin();
+      appConfig.security.token = generateToken();
+      saveConfig();
+      authSessions.clear();
+      disconnectUnauthenticatedWsClients();
+      broadcastStatus();
+      const headers = {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      };
+      if (isAuthRequiredForReq(req)) {
+        headers['Set-Cookie'] = createSessionCookie(req);
+      }
+      res.writeHead(200, headers);
+      res.end(JSON.stringify({ ok: true, pin: getActivePin(), token: getActiveToken(), enabled: Boolean(appConfig.security.enabled) }));
+      return;
+    }
+
+    if (pathname === '/api/auth/config' && method === 'POST') {
+      let body;
+      try {
+        body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8'));
+      } catch (_) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Ungültiges JSON.' }));
+        return;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Ungültige Anfrage.' }));
+        return;
+      }
+      if (typeof body.enabled === 'boolean') {
+        appConfig.security.enabled = body.enabled;
+      }
+      if (typeof body.requireLocal === 'boolean' && isLocalAddress(req.socket?.remoteAddress || '')) {
+        appConfig.security.requireLocal = body.requireLocal;
+      }
+      saveConfig();
+      if (appConfig.security.enabled) {
+        authSessions.clear();
+        disconnectUnauthenticatedWsClients();
+      }
+      broadcastStatus();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({
+        ok: true,
+        enabled: Boolean(appConfig.security.enabled),
+        requireLocal: Boolean(REQUIRE_AUTH_ENV || appConfig.security.requireLocal),
+        pin: getActivePin(),
+        token: getActiveToken(),
+      }));
+      return;
+    }
+
+    if (pathname === '/api/config' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(getPublicConfig()));
+      return;
+    }
+
+    if (pathname === '/api/config' && method === 'POST') {
+      try {
+        const body = JSON.parse((await readBody(req)).toString('utf8'));
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          throw new Error('Ungültige Konfiguration.');
+        }
+        const { security: _ignoredSec, __proto__: _ignoredProto, constructor: _ignoredCtor, prototype: _ignoredP, ...safeBody } = body;
+        appConfig = { ...appConfig, ...safeBody };
+        saveConfig();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/logo' && method === 'POST') {
+      try {
+        const body = JSON.parse((await readBody(req)).toString('utf8'));
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          throw new Error('Ungültige Logo-Anfrage.');
+        }
+        const dataUrl = String(body.dataUrl || '');
+        const match = dataUrl.match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,(.+)$/);
+        if (!match) {
+          appConfig.logoUrl = '';
+          saveConfig();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, logoUrl: '' }));
+          return;
+        }
+        const ext = match[1] === 'svg+xml' ? 'svg' : match[1] === 'jpeg' ? 'jpg' : match[1];
+        const fileName = `dj-logo.${ext}`;
+        const filePath = path.join(DATA_DIR, fileName);
+        fs.writeFileSync(filePath, Buffer.from(match[2], 'base64'));
+        appConfig.logoUrl = `/data/${fileName}?v=${Date.now()}`;
+        saveConfig();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, logoUrl: appConfig.logoUrl }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/fixtures' && method === 'GET') {
+      const custom = appConfig.customProfiles || {};
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        builtin: builtinProfiles,
+        custom,
+        all: { ...builtinProfiles, ...custom },
+      }));
+      return;
+    }
+
+    if (pathname === '/api/fixtures' && method === 'POST') {
+      try {
+        const body = JSON.parse((await readBody(req)).toString('utf8'));
+        const prof = (body && typeof body === 'object') ? (body.profile || body) : null;
+        if (!prof || typeof prof !== 'object' || !prof.id || !Array.isArray(prof.channels) || !prof.channels.length) {
+          throw new Error('Ungültiges Fixture-Profil (id und channels erforderlich).');
+        }
+        if (!appConfig.customProfiles || typeof appConfig.customProfiles !== 'object') {
+          appConfig.customProfiles = {};
+        }
+        const cleanId = String(prof.id).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 64);
+        const saved = {
+          id: cleanId,
+          manufacturer: String(prof.manufacturer || 'Custom').slice(0, 64),
+          name: String(prof.name || cleanId).slice(0, 96),
+          category: String(prof.category || 'wash'),
+          visualType: Number.isFinite(prof.visualType) ? prof.visualType : 1,
+          source: prof.source || 'custom',
+          builtin: false,
+          channels: prof.channels.slice(0, 64).map(c => ({
+            role: String(c?.role || 'fixed'),
+            ...(c?.value !== undefined ? { value: Number(c.value) || 0 } : {}),
+            ...(c?.segment !== undefined ? { segment: Number(c.segment) || 0 } : {}),
+          })),
+        };
+        appConfig.customProfiles[cleanId] = saved;
+        saveConfig();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, profile: saved }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
+
+    if (pathname.startsWith('/api/fixtures/') && method === 'DELETE') {
+      let id;
+      try {
+        id = decodeURIComponent(pathname.slice('/api/fixtures/'.length));
+      } catch (_) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Ungültige Fixture-ID (Encoding).' }));
+        return;
+      }
+      if (appConfig.customProfiles && Object.prototype.hasOwnProperty.call(appConfig.customProfiles, id)) {
+        delete appConfig.customProfiles[id];
+        saveConfig();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
+    if (pathname === '/api/ofl/search' && method === 'GET') {
+      try {
+        const q = urlObj.searchParams.get('q') || '';
+        const mfr = urlObj.searchParams.get('mfr') || '';
+        const refresh = urlObj.searchParams.get('refresh') === '1';
+        const limit = Math.max(10, Math.min(120, Number(urlObj.searchParams.get('limit')) || 60));
+        const index = await getOflIndex(refresh);
+        const { totalMatches, results } = searchOflIndex(index, q, mfr, limit);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({
+          ok: true,
+          totalFixtures: index.fixtures.length,
+          totalMatches,
+          cachedAt: index.cachedAt,
+          stale: Boolean(index.stale),
+          warning: index.warning || null,
+          manufacturers: index.manufacturers,
+          results,
+        }));
+      } catch (err) {
+        res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: `Open Fixture Library nicht erreichbar: ${err.message}` }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/ofl/fixture' && method === 'GET') {
+      try {
+        const key = urlObj.searchParams.get('key') || '';
+        const ofl = await fetchOflFixtureByKey(key);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, key: ofl.oflKey || key, ofl }));
+      } catch (err) {
+        const status = /Ungültiger OFL/.test(err.message) ? 400 : 502;
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/project/export' && method === 'GET') {
+      const bundle = {
+        format: 'taktlux-project',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        show: appConfig.show,
+        rigFixtures: appConfig.rigFixtures,
+        savedRigs: appConfig.savedRigs,
+        customProfiles: appConfig.customProfiles,
+        liveCues: appConfig.liveCues,
+        deskScenes: appConfig.deskScenes || appConfig.concertScenes || null,
+        midi: appConfig.midi,
+        os2l: appConfig.os2l,
+        artnet: appConfig.artnet,
+        sacn: appConfig.sacn,
+      };
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="show.taktlux.json"',
+      });
+      res.end(JSON.stringify(bundle, null, 2));
+      return;
+    }
+
+    if (pathname === '/api/project/import' && method === 'POST') {
+      try {
+        const body = JSON.parse((await readBody(req)).toString('utf8'));
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Ungültige Projektdatei');
+        if (body.show && typeof body.show === 'object') appConfig.show = { ...appConfig.show, ...body.show };
+        if (Array.isArray(body.rigFixtures)) appConfig.rigFixtures = body.rigFixtures;
+        if (body.savedRigs && typeof body.savedRigs === 'object') appConfig.savedRigs = { ...appConfig.savedRigs, ...body.savedRigs };
+        if (body.customProfiles && typeof body.customProfiles === 'object') appConfig.customProfiles = { ...appConfig.customProfiles, ...body.customProfiles };
+        if (Array.isArray(body.liveCues)) appConfig.liveCues = body.liveCues;
+        if (Array.isArray(body.deskScenes)) appConfig.deskScenes = body.deskScenes;
+        else if (Array.isArray(body.concertScenes)) appConfig.deskScenes = body.concertScenes;
+        if (body.midi && typeof body.midi === 'object') appConfig.midi = { ...appConfig.midi, ...body.midi };
+        if (body.os2l && typeof body.os2l === 'object') appConfig.os2l = { ...appConfig.os2l, ...body.os2l };
+        if (body.artnet && typeof body.artnet === 'object') appConfig.artnet = { ...appConfig.artnet, ...body.artnet };
+        if (body.sacn && typeof body.sacn === 'object') appConfig.sacn = { ...appConfig.sacn, ...body.sacn };
+        saveConfig();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, config: getPublicConfig() }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/status' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(getHardwareStatus(true)));
+      return;
+    }
+
+    if (pathname === '/api/network' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(getNetworkInfo(true)));
+      return;
+    }
+
+    // Serve uploaded DJ logo image from data/ (never expose config.json or cache files)
+    if (pathname.startsWith('/data/')) {
+      const safeName = path.basename(pathname);
+      if (/^dj-logo\.(png|jpg|jpeg|webp|svg)$/i.test(safeName)) {
+        const fp = path.resolve(DATA_DIR, safeName);
+        if (fp.startsWith(DATA_DIR + path.sep) && fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+          const ext = path.extname(fp).toLowerCase();
+          res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+          fs.createReadStream(fp).pipe(res);
+          return;
+        }
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+
+    // Route /visual -> public/visual.html, /backdrop or /wall -> public/backdrop.html, / -> public/index.html
+    let relPath = pathname === '/' ? 'index.html'
+      : pathname === '/visual' ? 'visual.html'
+      : (pathname === '/backdrop' || pathname === '/wall') ? 'backdrop.html'
+      : pathname.replace(/^\/+/, '');
+    const fullPath = path.resolve(PUBLIC_DIR, relPath);
+    if ((fullPath !== PUBLIC_DIR && !fullPath.startsWith(PUBLIC_DIR + path.sep)) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+
+    const ext = path.extname(fullPath).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    fs.createReadStream(fullPath).pipe(res);
+  } catch (err) {
+    console.warn('[http] unhandled request error:', err?.message || err);
+    if (!res.headersSent) {
+      const status = err instanceof URIError ? 400 : 500;
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: status === 400 ? 'Ungültige Anfrage.' : 'Interner Serverfehler.' }));
+    } else {
+      try { res.destroy(); } catch (_) {}
+    }
+  }
 });
 
 server.on('upgrade', (req, socket) => {
-  if ((req.headers.upgrade || '').toLowerCase() === 'websocket') {
-    attachWebSocket(req, socket);
-  } else {
+  socket.on('error', () => {});
+  if ((req.headers.upgrade || '').toLowerCase() !== 'websocket') {
     socket.destroy();
+    return;
   }
+
+  const origin = req.headers.origin;
+  if (!origin || !isAllowedOrigin(origin, req)) {
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    return;
+  }
+
+  if (!isRequestAuthenticated(req)) {
+    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    return;
+  }
+
+  attachWebSocket(req, socket);
 });
 
 // Periodic telemetry push for counters
@@ -1393,7 +1930,7 @@ startDmxBridge();
 if (appConfig.os2l.enabled) connectOs2l();
 
 server.listen(PORT, HOST, () => {
-  const netInfo = getNetworkInfo();
+  const netInfo = getNetworkInfo(true);
   const lanList = netInfo.urls.filter(u => !u.isVirtual);
   console.log('');
   console.log('  ======================================================');
@@ -1409,6 +1946,9 @@ server.listen(PORT, HOST, () => {
       console.log(`   Handy / WLAN:    ${netInfo.urls[0].url}  (${netInfo.urls[0].name})`);
     } else {
       console.log(`   Handy / WLAN:    http://<PC-IP>:${PORT}`);
+    }
+    if (netInfo.authEnabled) {
+      console.log(`   WLAN-PIN:        ${netInfo.pin}  (oder QR-Code im Dashboard)`);
     }
   }
   console.log(`   Beamer-Visual:   http://localhost:${PORT}/backdrop`);

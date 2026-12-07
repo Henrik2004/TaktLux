@@ -900,18 +900,23 @@ console.log('\n5. Live Server Integration Tests');
 const TEST_PORT = 18765;
 const TEMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'taktlux-test-'));
 
-function openWebSocket(port, pathStr) {
+function openWebSocket(port, pathStr, opts = {}) {
   return new Promise((resolve, reject) => {
     const key = crypto.randomBytes(16).toString('base64');
+    const originHeader = opts.origin === undefined ? `http://127.0.0.1:${port}` : opts.origin;
     const sock = net.createConnection({ host: '127.0.0.1', port }, () => {
-      sock.write(
+      let reqStr =
         `GET ${pathStr} HTTP/1.1\r\n` +
         `Host: 127.0.0.1:${port}\r\n` +
         `Upgrade: websocket\r\n` +
         `Connection: Upgrade\r\n` +
         `Sec-WebSocket-Key: ${key}\r\n` +
-        `Sec-WebSocket-Version: 13\r\n\r\n`
-      );
+        `Sec-WebSocket-Version: 13\r\n`;
+      if (originHeader !== null) reqStr += `Origin: ${originHeader}\r\n`;
+      if (opts.cookie) reqStr += `Cookie: ${opts.cookie}\r\n`;
+      if (opts.token) reqStr += `X-TaktLux-Token: ${opts.token}\r\n`;
+      reqStr += '\r\n';
+      sock.write(reqStr);
     });
     let upgraded = false;
     let buf = Buffer.alloc(0);
@@ -943,6 +948,23 @@ function openWebSocket(port, pathStr) {
       }
     };
 
+    const sendRawText = (text) => {
+      const payload = Buffer.from(String(text), 'utf8');
+      const mask = crypto.randomBytes(4);
+      let head;
+      if (payload.length < 126) {
+        head = Buffer.from([0x81, 0x80 | payload.length]);
+      } else {
+        head = Buffer.alloc(4);
+        head[0] = 0x81;
+        head[1] = 0x80 | 126;
+        head.writeUInt16BE(payload.length, 2);
+      }
+      const masked = Buffer.alloc(payload.length);
+      for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i % 4];
+      sock.write(Buffer.concat([head, mask, masked]));
+    };
+
     sock.on('data', (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       if (!upgraded) {
@@ -950,27 +972,16 @@ function openWebSocket(port, pathStr) {
         if (idx === -1) return;
         const header = buf.subarray(0, idx).toString('utf8');
         if (!header.includes('101 Switching Protocols')) {
+          sock.destroy();
           reject(new Error('WS upgrade failed: ' + header));
           return;
         }
         upgraded = true;
         buf = buf.subarray(idx + 4);
         resolve({
+          sendRawText,
           sendJson(obj) {
-            const payload = Buffer.from(JSON.stringify(obj), 'utf8');
-            const mask = crypto.randomBytes(4);
-            let head;
-            if (payload.length < 126) {
-              head = Buffer.from([0x81, 0x80 | payload.length]);
-            } else {
-              head = Buffer.alloc(4);
-              head[0] = 0x81;
-              head[1] = 0x80 | 126;
-              head.writeUInt16BE(payload.length, 2);
-            }
-            const masked = Buffer.alloc(payload.length);
-            for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i % 4];
-            sock.write(Buffer.concat([head, mask, masked]));
+            sendRawText(JSON.stringify(obj));
           },
           nextMessage(timeoutMs = 3000) {
             if (messages.length) return Promise.resolve(messages.shift());
@@ -1294,6 +1305,202 @@ try {
     master.close();
     remote.close();
     udpRx.close();
+  });
+
+  await test('Crash protection: WebSocket null/non-object messages and malformed DELETE /api/fixtures/%E0%A4%A do not crash server', async () => {
+    const ws = await openWebSocket(TEST_PORT, '/');
+    await ws.nextMessage(); // initial hw_status
+
+    // Send null, primitives, array, and broken JSON (previously crashed handleWsMessage on msg.type)
+    ws.sendRawText('null');
+    ws.sendRawText('123');
+    ws.sendRawText('"hello"');
+    ws.sendRawText('true');
+    ws.sendRawText('[]');
+    ws.sendRawText('{invalid-json');
+    await new Promise(r => setTimeout(r, 80));
+
+    // Verify server survived and still handles WS + HTTP
+    ws.sendJson({ type: 'hello', role: 'dashboard' });
+    const roleMsg = JSON.parse(await ws.nextMessage(2000));
+    assert.ok(roleMsg && typeof roleMsg === 'object');
+    ws.close();
+
+    // Send malformed UTF-8 percent sequence to DELETE /api/fixtures/ (previously threw unhandled URIError)
+    const rBad = await fetch(base + '/api/fixtures/%E0%A4%A', { method: 'DELETE' });
+    assert.equal(rBad.status, 400, `Expected 400 on malformed DELETE URI, got ${rBad.status}`);
+    const badJson = await rBad.json();
+    assert.equal(badJson.ok, false);
+
+    // Server must still be alive and responsive
+    const rAlive = await fetch(base + '/api/status');
+    assert.equal(rAlive.status, 200, 'Server must stay alive after malformed DELETE');
+  });
+
+  await test('Origin validation blocks foreign HTTP & WebSocket origins and /data/config.json is never exposed', async () => {
+    // Foreign HTTP Origin -> 403
+    const rEvilGet = await fetch(base + '/api/config', { headers: { Origin: 'https://evil.example' } });
+    assert.equal(rEvilGet.status, 403, 'Foreign Origin on GET /api/config must return 403');
+
+    const rEvilPost = await fetch(base + '/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:9999' },
+      body: JSON.stringify({ show: { intensity: 0.1 } }),
+    });
+    assert.equal(rEvilPost.status, 403, 'Wrong-port Origin on POST /api/config must return 403');
+
+    const rCrossSite = await fetch(base + '/api/config', { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+    assert.equal(rCrossSite.status, 403, 'Cross-site Sec-Fetch-Site on /api/config must return 403');
+
+    // Valid same-origin HTTP -> 200 and does not leak PIN/token in /api/config or /api/project/export
+    const rSame = await fetch(base + '/api/config', { headers: { Origin: base } });
+    assert.equal(rSame.status, 200);
+    const pubCfg = await rSame.json();
+    assert.equal(pubCfg.security?.pin, undefined, '/api/config must not leak PIN');
+    assert.equal(pubCfg.security?.token, undefined, '/api/config must not leak token');
+
+    const rExp = await fetch(base + '/api/project/export');
+    const exp = await rExp.json();
+    assert.equal(exp.security, undefined, '/api/project/export must not export security secrets');
+
+    // /data/config.json must never be served
+    const rDataCfg = await fetch(base + '/data/config.json');
+    assert.equal(rDataCfg.status, 404, '/data/config.json must be blocked (404)');
+
+    // Foreign, null, and missing WebSocket Origin -> 403 Forbidden
+    for (const badOrigin of ['https://evil.example', 'http://localhost:9999', 'null', null]) {
+      await assert.rejects(
+        () => openWebSocket(TEST_PORT, '/', { origin: badOrigin }),
+        /403 Forbidden/,
+        `WS upgrade with Origin=${String(badOrigin)} must be rejected with 403`
+      );
+    }
+  });
+
+  await test('PIN & QR-Token access protection (401 unauth, QR 302 cookie exchange, PIN login, rotate invalidation)', async () => {
+    const AUTH_PORT = TEST_PORT + 1;
+    const AUTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'taktlux-auth-'));
+    const FIXED_PIN = '654321';
+    const FIXED_TOKEN = 'test-qr-token-1234567890';
+    let authProc = null;
+    try {
+      authProc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          PORT: String(AUTH_PORT),
+          TAKTLUX_DATA_DIR: AUTH_DATA,
+          TAKTLUX_REQUIRE_AUTH: '1',
+          TAKTLUX_PIN: FIXED_PIN,
+          TAKTLUX_TOKEN: FIXED_TOKEN,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      await new Promise((resolve, reject) => {
+        let stderr = '';
+        const timer = setTimeout(() => reject(new Error('Auth server startup timeout: ' + stderr)), 6000);
+        authProc.stdout.on('data', (d) => {
+          if (d.toString().includes(String(AUTH_PORT))) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+        authProc.stderr.on('data', (d) => { stderr += d.toString(); });
+        authProc.on('exit', (code) => {
+          clearTimeout(timer);
+          reject(new Error(`Auth server exited early (${code}): ${stderr}`));
+        });
+      });
+
+      const authBase = `http://127.0.0.1:${AUTH_PORT}`;
+
+      // 1. Unauthenticated requests blocked with 401
+      const rUnauthCfg = await fetch(authBase + '/api/config');
+      assert.equal(rUnauthCfg.status, 401, 'Unauthenticated GET /api/config must return 401');
+
+      const rUnauthNet = await fetch(authBase + '/api/network');
+      assert.equal(rUnauthNet.status, 401, 'Unauthenticated GET /api/network must return 401');
+
+      await assert.rejects(
+        () => openWebSocket(AUTH_PORT, '/'),
+        /401 Unauthorized/,
+        'Unauthenticated WS upgrade must return 401'
+      );
+
+      // 2. Public auth status reveals neither PIN nor token when unauthenticated
+      const rStatus = await fetch(authBase + '/api/auth/status');
+      assert.equal(rStatus.status, 200);
+      const st = await rStatus.json();
+      assert.equal(st.authRequired, true);
+      assert.equal(st.authenticated, false);
+      assert.equal(st.pin, undefined);
+      assert.equal(st.token, undefined);
+
+      // 3. Wrong PIN fails with 401
+      const rWrong = await fetch(authBase + '/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: authBase },
+        body: JSON.stringify({ pin: '000000' }),
+      });
+      assert.equal(rWrong.status, 401);
+
+      // 4. QR-Code token URL exchanges into HttpOnly session cookie via 302 redirect (stripping ?token=)
+      const rQr = await fetch(`${authBase}/?token=${encodeURIComponent(FIXED_TOKEN)}`, { redirect: 'manual' });
+      assert.equal(rQr.status, 302, 'QR token link must redirect cleanly');
+      assert.equal(rQr.headers.get('location'), '/', 'Redirect must strip ?token= from URL');
+      const setCookie = rQr.headers.get('set-cookie') || '';
+      assert.ok(setCookie.includes('taktlux_session='), 'QR exchange must set session cookie');
+      assert.ok(/httponly/i.test(setCookie), 'Session cookie must be HttpOnly');
+      assert.ok(/samesite=lax/i.test(setCookie), 'Session cookie must set SameSite=Lax');
+      const cookiePair = setCookie.split(';')[0];
+
+      // 5. Session cookie unlocks API and WebSocket
+      const rAuthCfg = await fetch(authBase + '/api/config', { headers: { Cookie: cookiePair } });
+      assert.equal(rAuthCfg.status, 200);
+
+      const rAuthNet = await fetch(authBase + '/api/network', { headers: { Cookie: cookiePair } });
+      assert.equal(rAuthNet.status, 200);
+      const netJson = await rAuthNet.json();
+      assert.equal(netJson.authEnabled, true);
+      assert.ok(netJson.qrUrl.includes('?token='), 'Authenticated /api/network qrUrl must include ?token=');
+
+      const wsAuth = await openWebSocket(AUTH_PORT, '/', { cookie: cookiePair });
+      const firstWsMsg = JSON.parse(await wsAuth.nextMessage(2000));
+      assert.equal(firstWsMsg.type, 'hw_status');
+      wsAuth.close();
+
+      // 6. PIN login works (even with space formatting)
+      const rPin = await fetch(authBase + '/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: authBase },
+        body: JSON.stringify({ pin: '654 321' }),
+      });
+      assert.equal(rPin.status, 200);
+      const pinCookie = (rPin.headers.get('set-cookie') || '').split(';')[0];
+      assert.ok(pinCookie.startsWith('taktlux_session='));
+
+      // 7. Rotate invalidates old sessions immediately
+      const rRot = await fetch(authBase + '/api/auth/rotate', {
+        method: 'POST',
+        headers: { Cookie: pinCookie, Origin: authBase },
+      });
+      assert.equal(rRot.status, 200);
+      const rOldAfterRotate = await fetch(authBase + '/api/config', { headers: { Cookie: cookiePair } });
+      assert.equal(rOldAfterRotate.status, 401, 'Old session cookie must be invalidated after rotate');
+    } finally {
+      if (authProc) { try { authProc.kill(); } catch (_) {} }
+      try { fs.rmSync(AUTH_DATA, { recursive: true, force: true }); } catch (_) {}
+    }
+  });
+
+  await test('app.js escapes dynamic names with escHtml before innerHTML', () => {
+    const appSrc = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
+    assert.ok(appSrc.includes("replace(/'/g, '&#39;')"), 'escHtml must escape single quotes too');
+    assert.ok(appSrc.includes('<strong>${escHtml(fx.name)}</strong>'), 'Live DMX summary must escape fx.name');
+    assert.ok(appSrc.includes('value="${escHtml(p.name)}">${escHtml(p.name)}</option>'), 'MIDI port select must escape p.name');
+    assert.ok(appSrc.includes('value="${escHtml(d.deviceId)}">${escHtml(d.label'), 'Audio device select must escape deviceId and label');
+    assert.ok(appSrc.includes('value="${escHtml(p)}">${escHtml(p)}</option>'), 'COM port select must escape port names');
   });
 } finally {
   if (serverProc) {

@@ -69,12 +69,27 @@ const MAX_UNDO = 30;
 // ---------------------------------------------------------------------------
 const toastEl = document.getElementById('toast');
 let toastTimer;
-function showToast(msg) {
-  toastEl.textContent = msg;
+let toastRemainingMs = 2800;
+function showToast(msg, durationMs = null) {
+  const text = String(msg ?? '');
+  toastEl.textContent = text;
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
+  const autoMs = Math.max(2800, Math.min(9000, 1600 + text.length * 48));
+  toastRemainingMs = Number.isFinite(durationMs) ? durationMs : autoMs;
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), toastRemainingMs);
 }
+toastEl.addEventListener('pointerenter', () => clearTimeout(toastTimer));
+toastEl.addEventListener('pointerleave', () => {
+  if (toastEl.classList.contains('show')) {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), Math.min(toastRemainingMs, 2500));
+  }
+});
+toastEl.addEventListener('click', () => {
+  clearTimeout(toastTimer);
+  toastEl.classList.remove('show');
+});
 
 // ---------------------------------------------------------------------------
 // DE / EN Language Switcher
@@ -210,6 +225,80 @@ document.getElementById('inspEmptyGoLibraryBtn').addEventListener('click', () =>
 const guideDialog = document.getElementById('setupGuideDialog');
 const builderDialog = document.getElementById('fixtureBuilderDialog');
 const lanDialog = document.getElementById('lanAccessDialog');
+const authPinDialog = document.getElementById('authPinDialog');
+const authPinForm = document.getElementById('authPinForm');
+const authPinInput = document.getElementById('authPinInput');
+const authPinError = document.getElementById('authPinError');
+let authUnlocked = true;
+let authWaitPromise = null;
+
+// Keep PIN lock active on Esc even in browsers without `closedby="none"` support (e.g. Safari)
+authPinDialog.addEventListener('cancel', (e) => {
+  if (!authUnlocked) e.preventDefault();
+});
+
+async function fetchAuthStatus() {
+  const res = await fetch('/api/auth/status', { cache: 'no-store' });
+  if (!res.ok) return { authenticated: true, authRequired: false };
+  return res.json();
+}
+
+function promptForAuthPin() {
+  if (authWaitPromise) return authWaitPromise;
+  authUnlocked = false;
+  authPinError.textContent = '';
+  authPinInput.value = '';
+  if (!authPinDialog.open) authPinDialog.showModal();
+  requestAnimationFrame(() => authPinInput.focus());
+
+  authWaitPromise = new Promise((resolve) => {
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      const raw = String(authPinInput.value || '').trim();
+      if (!raw) return;
+      const digitsOnly = raw.replace(/\s+/g, '');
+      const body = /^\d{6}$/.test(digitsOnly) ? { pin: digitsOnly } : { token: raw };
+      authPinError.textContent = '';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) {
+          authUnlocked = true;
+          authPinForm.removeEventListener('submit', onSubmit);
+          authWaitPromise = null;
+          authPinInput.value = '';
+          if (authPinDialog.open) authPinDialog.close();
+          resolve(true);
+          return;
+        }
+        if (res.status === 429) {
+          authPinError.textContent = t('auth.rate_limited');
+        } else {
+          authPinError.textContent = t('auth.invalid');
+        }
+        authPinInput.select();
+      } catch (_) {
+        authPinError.textContent = t('auth.invalid');
+      }
+    };
+    authPinForm.addEventListener('submit', onSubmit);
+  });
+  return authWaitPromise;
+}
+
+async function ensureAuthenticated() {
+  try {
+    const st = await fetchAuthStatus();
+    if (st.authRequired && !st.authenticated) {
+      await promptForAuthPin();
+    } else {
+      authUnlocked = true;
+    }
+  } catch (_) {}
+}
 
 async function copyTextReliable(text) {
   try {
@@ -263,13 +352,27 @@ function renderLanDialog(info) {
   if (!selectedLanUrl || !urls.some(u => u.url === selectedLanUrl)) {
     selectedLanUrl = info.primaryUrl || location.origin;
   }
+  const authEnabled = Boolean(info.authEnabled);
+  const authToken = authEnabled && info.token ? String(info.token) : '';
+  const qrTargetUrl = authToken ? `${selectedLanUrl}/?token=${encodeURIComponent(authToken)}` : selectedLanUrl;
+
   if (primaryEl) primaryEl.textContent = selectedLanUrl;
+
+  const authToggle = document.getElementById('lanAuthToggle');
+  const pinRow = document.getElementById('lanPinRow');
+  const pinCode = document.getElementById('lanPinCode');
+  if (authToggle) authToggle.checked = authEnabled;
+  if (pinRow) pinRow.hidden = !authEnabled;
+  if (pinCode) {
+    const rawPin = String(info.pin || '');
+    pinCode.textContent = rawPin.length === 6 ? `${rawPin.slice(0, 3)} ${rawPin.slice(3)}` : (rawPin || '------');
+  }
 
   if (qrBox) {
     try {
-      qrBox.innerHTML = renderQrSvg(selectedLanUrl);
+      qrBox.innerHTML = renderQrSvg(qrTargetUrl);
     } catch (_) {
-      qrBox.textContent = selectedLanUrl;
+      qrBox.textContent = qrTargetUrl;
     }
   }
 
@@ -349,21 +452,56 @@ document.getElementById('openBuilderBtn').addEventListener('click', () => openFi
 document.getElementById('openImportBtn').addEventListener('click', () => openFixtureBuilder('ofl'));
 
 document.getElementById('lanCopyPrimaryBtn').addEventListener('click', async () => {
-  const url = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
+  const base = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
+  const tok = latestNetworkInfo?.authEnabled && latestNetworkInfo?.token ? `?token=${encodeURIComponent(latestNetworkInfo.token)}` : '';
+  const url = `${base}${tok ? '/' + tok : ''}`;
   await copyTextReliable(url);
-  showToast(t('lan.copied', { url }));
+  showToast(t('lan.copied', { url: base }));
 });
 document.getElementById('lanCopyBackdropBtn').addEventListener('click', async () => {
   const base = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
-  const url = `${base}/backdrop`;
+  const tok = latestNetworkInfo?.authEnabled && latestNetworkInfo?.token ? `?token=${encodeURIComponent(latestNetworkInfo.token)}` : '';
+  const url = `${base}/backdrop${tok}`;
   await copyTextReliable(url);
-  showToast(t('lan.copied', { url }));
+  showToast(t('lan.copied', { url: `${base}/backdrop` }));
 });
 document.getElementById('lanCopyVisualBtn').addEventListener('click', async () => {
   const base = selectedLanUrl || latestNetworkInfo?.primaryUrl || location.origin;
-  const url = `${base}/visual`;
+  const tok = latestNetworkInfo?.authEnabled && latestNetworkInfo?.token ? `?token=${encodeURIComponent(latestNetworkInfo.token)}` : '';
+  const url = `${base}/visual${tok}`;
   await copyTextReliable(url);
-  showToast(t('lan.copied', { url }));
+  showToast(t('lan.copied', { url: `${base}/visual` }));
+});
+document.getElementById('lanCopyPinBtn').addEventListener('click', async () => {
+  const pin = String(latestNetworkInfo?.pin || '');
+  if (!pin) return;
+  await copyTextReliable(pin);
+  showToast(t('lan.pin_copied', { pin }));
+});
+document.getElementById('lanRotatePinBtn').addEventListener('click', async () => {
+  try {
+    const res = await fetch('/api/auth/rotate', { method: 'POST' });
+    if (res.ok) {
+      const netRes = await fetch('/api/network');
+      if (netRes.ok) renderLanDialog(await netRes.json());
+      showToast(t('lan.pin_rotated'));
+    }
+  } catch (_) {}
+});
+document.getElementById('lanAuthToggle').addEventListener('change', async (e) => {
+  const enabled = Boolean(e.target.checked);
+  try {
+    const res = await fetch('/api/auth/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    if (res.ok) {
+      const netRes = await fetch('/api/network');
+      if (netRes.ok) renderLanDialog(await netRes.json());
+      showToast(enabled ? t('lan.auth_enabled') : t('lan.auth_disabled'));
+    }
+  } catch (_) {}
 });
 document.getElementById('lanCopyFirewallBtn').addEventListener('click', async () => {
   const port = latestNetworkInfo?.port || location.port || 8765;
@@ -496,7 +634,7 @@ FX_TYPES.forEach(ft => {
 
 const backdropPatternSelect = document.getElementById('backdropPatternSelect');
 backdropPatternSelect.innerHTML = '<option value="-1">Automatisch (wechselt mit Look)</option>' +
-  BACKDROP_PATTERNS.map((name, i) => `<option value="${i}">${i + 1}. ${name}</option>`).join('');
+  BACKDROP_PATTERNS.map((name, i) => `<option value="${i}">${i + 1}. ${escHtml(name)}</option>`).join('');
 backdropPatternSelect.addEventListener('change', () => {
   engine.settings.backdropPattern = Number(backdropPatternSelect.value);
   persistShowConfig();
@@ -504,7 +642,7 @@ backdropPatternSelect.addEventListener('change', () => {
 
 const movePatternSelect = document.getElementById('movePatternSelect');
 movePatternSelect.innerHTML = '<option value="-1">Automatisch (wechselt mit Look)</option>' +
-  MOVE_PATTERNS.map((name, i) => `<option value="${i}">${i + 1}. ${name}</option>`).join('');
+  MOVE_PATTERNS.map((name, i) => `<option value="${i}">${i + 1}. ${escHtml(name)}</option>`).join('');
 movePatternSelect.addEventListener('change', () => {
   engine.settings.movePattern = Number(movePatternSelect.value);
   persistShowConfig();
@@ -513,8 +651,8 @@ movePatternSelect.addEventListener('change', () => {
 const idleModeSelect = document.getElementById('idleModeSelect');
 const idleColorSelect = document.getElementById('idleColorSelect');
 const idleColorRow = document.getElementById('idleColorRow');
-idleModeSelect.innerHTML = IDLE_MODES.map(m => `<option value="${m.id}">${m.label}</option>`).join('');
-idleColorSelect.innerHTML = IDLE_COLORS.map(c => `<option value="${c.id}">${c.label}</option>`).join('');
+idleModeSelect.innerHTML = IDLE_MODES.map(m => `<option value="${escHtml(m.id)}">${escHtml(m.label)}</option>`).join('');
+idleColorSelect.innerHTML = IDLE_COLORS.map(c => `<option value="${escHtml(c.id)}">${escHtml(c.label)}</option>`).join('');
 function syncIdleColorRow() {
   idleColorRow.style.display = (engine.settings.idleMode === 'static') ? 'flex' : 'none';
 }
@@ -1308,7 +1446,17 @@ function connectWs() {
       }
     } catch (_) {}
   });
-  ws.addEventListener('close', () => setTimeout(connectWs, 1500));
+  ws.addEventListener('close', async () => {
+    try {
+      const st = await fetchAuthStatus();
+      if (st.authRequired && !st.authenticated) {
+        await promptForAuthPin();
+        connectWs();
+        return;
+      }
+    } catch (_) {}
+    setTimeout(connectWs, 1500);
+  });
 }
 
 function updateHwStatusUI(st) {
@@ -1347,7 +1495,7 @@ function updateHwStatusUI(st) {
   if (comSel.dataset.sig !== ports.join(',')) {
     comSel.dataset.sig = ports.join(',');
     comSel.innerHTML = ports.length
-      ? ports.map(p => `<option value="${p}">${p}</option>`).join('')
+      ? ports.map(p => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join('')
       : '<option value="">Kein COM</option>';
     if (prevVal && ports.includes(prevVal)) comSel.value = prevVal;
   }
@@ -1780,10 +1928,10 @@ function renderRigStatsBox() {
   }
   const cols = detectDmxCollisions(engine.fixtures, profileMap).length;
   box.innerHTML = `
-    <div class="rig-stat-tile"><span class="rig-stat-val">${total}</span><span class="rig-stat-lbl">${t('ed.stat_fixtures')}</span></div>
-    <div class="rig-stat-tile"><span class="rig-stat-val">${dmxOn}</span><span class="rig-stat-lbl">${t('ed.stat_dmx_on')}</span></div>
-    <div class="rig-stat-tile"><span class="rig-stat-val">${usedCh} / 512</span><span class="rig-stat-lbl">${t('ed.stat_channels')}</span></div>
-    <div class="rig-stat-tile"><span class="rig-stat-val" style="color:${cols ? 'var(--danger)' : 'var(--ok)'}">${cols}</span><span class="rig-stat-lbl">${t('ed.stat_collisions')}</span></div>
+    <div class="rig-stat-tile"><span class="rig-stat-val">${total}</span><span class="rig-stat-lbl">${escHtml(t('ed.stat_fixtures'))}</span></div>
+    <div class="rig-stat-tile"><span class="rig-stat-val">${dmxOn}</span><span class="rig-stat-lbl">${escHtml(t('ed.stat_dmx_on'))}</span></div>
+    <div class="rig-stat-tile"><span class="rig-stat-val">${usedCh} / 512</span><span class="rig-stat-lbl">${escHtml(t('ed.stat_channels'))}</span></div>
+    <div class="rig-stat-tile"><span class="rig-stat-val" style="color:${cols ? 'var(--danger)' : 'var(--ok)'}">${cols}</span><span class="rig-stat-lbl">${escHtml(t('ed.stat_collisions'))}</span></div>
   `;
 }
 
@@ -1805,7 +1953,7 @@ function renderInspectorChannelChips(fx) {
     row.className = 'insp-ch-row';
     const roleLabel = CHANNEL_ROLES.find(r => r.id === ch.role)?.label || ch.role;
     const extra = ch.segment !== undefined ? ` #${ch.segment + 1}` : (ch.role === 'fixed' ? ` = ${ch.value ?? 0}` : '');
-    row.innerHTML = `<strong>Ch ${absCh}</strong><span>${roleLabel}${extra}</span><span class="insp-ch-val" data-dmx-idx="${absCh - 1}">0</span>`;
+    row.innerHTML = `<strong>Ch ${absCh}</strong><span>${escHtml(roleLabel)}${escHtml(extra)}</span><span class="insp-ch-val" data-dmx-idx="${absCh - 1}">0</span>`;
     box.appendChild(row);
   });
 }
@@ -2273,15 +2421,16 @@ function renderUnifiedDmxList() {
     liveSum.innerHTML = '';
     const activeDmx = engine.fixtures.filter(f => f.dmxEnabled);
     if (!activeDmx.length) {
-      liveSum.innerHTML = `<span class="muted-copy">${t('dmx.no_active_fixtures')}</span>`;
+      liveSum.innerHTML = `<span class="muted-copy">${escHtml(t('dmx.no_active_fixtures'))}</span>`;
     } else {
       for (const fx of activeDmx) {
         const chCount = profileChannelCount(profileMap[fx.profileId]);
-        const endAddr = Math.min(512, (fx.addr || 1) + chCount - 1);
+        const startAddr = Number(fx.addr) || 1;
+        const endAddr = Math.min(512, startAddr + chCount - 1);
         const row = document.createElement('div');
         row.className = 'dmx-summary-row';
         const left = document.createElement('span');
-        left.innerHTML = `<strong>${fx.name}</strong> <span class="dmx-meta">DMX ${fx.addr}–${endAddr}</span>`;
+        left.innerHTML = `<strong>${escHtml(fx.name)}</strong> <span class="dmx-meta">DMX ${startAddr}–${endAddr}</span>`;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'btn-sm';
@@ -2841,7 +2990,7 @@ function renderMidiPorts(ports) {
   if (!ports.length) {
     sel.innerHTML = '<option value="">Kein USB-MIDI-Interface erkannt</option>';
   } else {
-    sel.innerHTML = ports.map(p => `<option value="${p.name}">${p.name}</option>`).join('');
+    sel.innerHTML = ports.map(p => `<option value="${escHtml(p.name)}">${escHtml(p.name)}</option>`).join('');
     if (appConfig.midi.portName && ports.some(p => p.name === appConfig.midi.portName)) {
       sel.value = appConfig.midi.portName;
     }
@@ -2890,7 +3039,7 @@ function renderMidiTables() {
   for (const [key, label] of MIDI_NOTE_SLOTS) {
     const row = document.createElement('div');
     row.className = 'midi-row';
-    row.innerHTML = `<span>${label}</span>`;
+    row.innerHTML = `<span>${escHtml(label)}</span>`;
     const inp = document.createElement('input');
     inp.type = 'number'; inp.min = 0; inp.max = 127;
     inp.value = appConfig.midi.notes[key] ?? 36;
@@ -2913,7 +3062,7 @@ function renderMidiTables() {
   for (const [key, label] of MIDI_CC_SLOTS) {
     const row = document.createElement('div');
     row.className = 'midi-row';
-    row.innerHTML = `<span>${label}</span>`;
+    row.innerHTML = `<span>${escHtml(label)}</span>`;
     const inp = document.createElement('input');
     inp.type = 'number'; inp.min = 0; inp.max = 127;
     inp.value = appConfig.midi.cc[key] ?? 1;
@@ -3021,7 +3170,7 @@ async function populateAudioDevices() {
     const sel = document.getElementById('audioDeviceSelect');
     const ins = devs.filter(d => d.kind === 'audioinput');
     sel.innerHTML = '<option value="">Standard Audio-Eingang / Line-In</option>' +
-      ins.map(d => `<option value="${d.deviceId}">${d.label || 'Audio-Eingang ' + d.deviceId.slice(0, 6)}</option>`).join('');
+      ins.map(d => `<option value="${escHtml(d.deviceId)}">${escHtml(d.label || 'Audio-Eingang ' + String(d.deviceId || '').slice(0, 6))}</option>`).join('');
   } catch (_) {}
 }
 populateAudioDevices();
@@ -3036,6 +3185,7 @@ function setAudioButtons(mode) {
     : mode === 'mic' ? 'Aktiv: Audio-Eingang / Line-In'
     : `Modus: Demo-Show (${engine.demoBpm} BPM)`;
 }
+engine.onAudioModeChanged = (mode) => setAudioButtons(mode);
 
 // ---------------------------------------------------------------------------
 // Show Start / Stop (Standby by default) & Fixed Test Stage Scenes
@@ -3085,6 +3235,13 @@ testSceneBtns.forEach(btn => {
 
 syncShowRunUI();
 
+const audioHintBox = document.getElementById('audioHintBox');
+function setAudioHint(msg = '') {
+  if (!audioHintBox) return;
+  audioHintBox.textContent = msg;
+  audioHintBox.hidden = !msg;
+}
+
 document.getElementById('btnSystemAudio').addEventListener('click', async () => {
   if (isRemoteSyncMode() || !navigator.mediaDevices?.getDisplayMedia) {
     showToast(t('remote.audio_on_pc'));
@@ -3092,12 +3249,15 @@ document.getElementById('btnSystemAudio').addEventListener('click', async () => 
   }
   try {
     await engine.startSystemAudio();
+    setAudioHint('');
     setAudioButtons('system');
     setShowRunning(true);
     pushSyncState(true);
     showToast('System- / DJ-Audio verbunden!');
   } catch (err) {
-    showToast(err.message || 'System-Audio abgebrochen');
+    const msg = err.message || 'System-Audio abgebrochen';
+    setAudioHint(msg);
+    showToast(msg, 9000);
   }
 });
 
@@ -3109,17 +3269,21 @@ document.getElementById('btnMicAudio').addEventListener('click', async () => {
   try {
     const devId = document.getElementById('audioDeviceSelect').value;
     await engine.startMicAudio(devId);
+    setAudioHint('');
     await populateAudioDevices();
     setAudioButtons('mic');
     setShowRunning(true);
     pushSyncState(true);
     showToast('Audio-Eingang / Line-In aktiv!');
   } catch (err) {
-    showToast('Audio-Eingang Fehler: ' + (err.message || err));
+    const msg = 'Audio-Eingang Fehler: ' + (err.message || err);
+    setAudioHint(msg);
+    showToast(msg, 7000);
   }
 });
 
 document.getElementById('btnDemoAudio').addEventListener('click', () => {
+  setAudioHint('');
   if (isRemoteSyncMode()) {
     sendRemoteCmd('set_demo_audio', { bpm: 128 });
     return;
@@ -3839,7 +4003,8 @@ function escHtml(s) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function persistDeskScenes(broadcast = true) {
@@ -4034,7 +4199,7 @@ function renderDeskGroupFaders() {
       cell.className = 'desk-fader-strip';
       cell.innerHTML = `
         <div class="desk-fader-title" title="${escHtml(fx.name)}">${escHtml(shortTitle)}</div>
-        <div class="desk-fader-sub">DMX ${fx.addr}</div>
+        <div class="desk-fader-sub">DMX ${Number(fx.addr) || 1}</div>
         <input type="range" class="desk-fader-range" min="0" max="100" value="${pct}" aria-label="${escHtml(fx.name)}">
         <div class="desk-fader-val">${pct}%</div>
       `;
@@ -4105,10 +4270,10 @@ function renderDeskSelection() {
     tile.innerHTML = `
       <div class="desk-fx-tile-head">
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(fx.name)}</span>
-        <span class="desk-fx-dot" style="background:${hex}"></span>
+        <span class="desk-fx-dot" style="background:${escHtml(hex)}"></span>
       </div>
       <div class="desk-fx-meta">
-        <span>Grp ${grp} · DMX ${fx.addr}</span>
+        <span>Grp ${escHtml(grp)} · DMX ${Number(fx.addr) || 1}</span>
         <span class="desk-fx-pct">${pct}%</span>
       </div>
       <div class="desk-fx-bar"><div class="desk-fx-bar-fill" style="width:${pct}%"></div></div>
@@ -4262,7 +4427,7 @@ function renderDeskScenes() {
     btn.className = 'desk-scene-btn' + (showDesk.activeSceneId === sc.id ? ' active' : '');
     const keyHint = idx < 9 ? `Taste ${idx + 1}` : (idx === 9 ? 'Taste 0' : `#${idx + 1}`);
     btn.innerHTML = `
-      <span class="desk-scene-num">${keyHint}</span>
+      <span class="desk-scene-num">${escHtml(keyHint)}</span>
       <span>${escHtml(sc.name)}</span>
     `;
     btn.addEventListener('click', () => triggerDeskRecallScene(sc));
@@ -4814,7 +4979,7 @@ function paintUI() {
   requestAnimationFrame(paintUI);
 }
 
-loadConfig().then(() => {
+ensureAuthenticated().then(() => loadConfig()).then(() => {
   try {
     const worker = new Worker('/js/ticker-worker.js');
     worker.onmessage = () => stepAndDispatch();

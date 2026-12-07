@@ -1932,20 +1932,27 @@ dialog::backdrop {
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: min(640px, calc(100vw - 32px));
   background: var(--bg-3);
   border: 1px solid var(--border-strong);
   color: var(--text);
-  padding: 9px 16px;
-  border-radius: 99px;
+  padding: 10px 18px;
+  border-radius: 14px;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s ease;
   z-index: 90;
 }
 
-.toast.show { opacity: 1; }
+.toast.show {
+  opacity: 1;
+  pointer-events: auto;
+  cursor: pointer;
+}
 
 /* Remote Control Status Pill & WLAN / QR-Code Dialog */
 .remote-pill {
@@ -2047,6 +2054,65 @@ dialog::backdrop {
   flex-wrap: wrap;
   flex-wrap: balance;
   gap: 6px;
+}
+
+.lan-security-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.lan-pin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lan-pin-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.lan-pin-code {
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #fde68a;
+  background: var(--bg-1);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 10px;
+  user-select: all;
+}
+
+.auth-dialog {
+  max-inline-size: 420px;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-pin-input {
+  font-family: var(--mono);
+  font-size: 18px;
+  letter-spacing: 0.12em;
+  padding: 10px 12px;
+}
+
+.auth-error {
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--danger);
+  font-weight: 600;
 }
 
 /* Live Cues / Favorite Looks Grid */
