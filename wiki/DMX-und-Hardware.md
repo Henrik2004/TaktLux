@@ -21,19 +21,21 @@ Einrichtung:
 
 ---
 
-## 2. Art-Net UDP (Port 6454)
+## 2. Art-Net UDP — Multi-Universe (Port 6454)
 
-Sendet standardkonforme Art-Net-`OpDmx`-Pakete (`0x5000`, ProtVer 14, 512 Kanäle) direkt aus `server.js`:
+Sendet standardkonforme Art-Net-`OpDmx`-Pakete (`0x5000`, ProtVer 14, 512 Kanäle) direkt aus `src/server/dmx-output.ts` — mit unabhängigen Sequence-Countern für jedes aktive Universe (`0`–`15`):
 - **Ziel-IP:** `255.255.255.255` (Broadcast) oder Unicast-IP des Art-Net-Nodes / Visualizers.
-- **Universe:** `0`–`15`.
+- **Basis-Universe:** `0`–`15` (Fixtures auf `universe: u` werden auf `basisUniverse + u` gesendet).
 
 ---
 
-## 3. sACN / ANSI E1.31 UDP (Port 5568)
+## 3. sACN / ANSI E1.31 UDP — Multi-Universe (Port 5568)
 
-Sendet normgerechte 638-Byte ANSI E1.31-2016 Pakete (`ASC-E1.17`, Source Name `TaktLux`, konfigurierbare Priorität):
-- **Ziel-IP leer lassen (oder `multicast`):** Sendet automatisch an die passende sACN-Multicast-Adresse `239.255.<hi>.<lo>` für das gewählte Universe (`1`–`63999`).
+Sendet normgerechte 638-Byte ANSI E1.31-2016 Pakete (`ASC-E1.17`, Source Name `TaktLux`, konfigurierbare Priorität) parallel für alle aktiven Universen:
+- **Ziel-IP leer lassen (oder `multicast`):** Sendet automatisch pro Universe an die passende sACN-Multicast-Adresse `239.255.<hi>.<lo>` für `basisUniverse + u` (`1`–`63999`).
 - **Unicast:** Einfach die Ziel-IP des Empfängers eintragen.
+
+> **Hinweis zu USB-DMX:** Ein einzelner USB-DMX-Adapter gibt hardwarebedingt immer Universe `0` aus; weitere Universen (`1`–`15`) laufen parallel über Art-Net und/oder sACN.
 
 ---
 

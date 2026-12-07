@@ -179,9 +179,24 @@ export class WolfmixMidiController {
 export class DmxUniverseEngine {
   constructor() {
     this.universe = new Uint8Array(512);
+    this.universes = new Map([[0, this.universe]]);
     this.locateId = null;
     this.locateUntil = 0;
     this.testPose = null; // { id, pan, tilt, until }
+  }
+
+  getUniverseBuffer(uNum = 0) {
+    const u = Math.max(0, Math.min(15, Number(uNum) || 0));
+    let buf = this.universes.get(u);
+    if (!buf) {
+      buf = new Uint8Array(512);
+      this.universes.set(u, buf);
+    }
+    return buf;
+  }
+
+  getActiveUniverseIds() {
+    return Array.from(this.universes.keys()).sort((a, b) => a - b);
   }
 
   locateFixture(id, durationMs = 2000) {
@@ -208,17 +223,22 @@ export class DmxUniverseEngine {
   }
 
   compute(frame, rigFixtures, profileMap = {}) {
-    this.universe.fill(0);
-    if (!frame || !Array.isArray(rigFixtures)) return this.universe;
+    this.computeUniverses(frame, rigFixtures, profileMap);
+    return this.universe;
+  }
+
+  computeUniverses(frame, rigFixtures, profileMap = {}) {
+    for (const buf of this.universes.values()) buf.fill(0);
+    if (!frame || !Array.isArray(rigFixtures)) return this.universes;
 
     const now = performance.now();
     const locating = this.locateId && now < this.locateUntil ? this.locateId : null;
     const activePose = this.testPose && now < this.testPose.until ? this.testPose : null;
     if (this.testPose && !activePose) this.testPose = null;
 
-    // In STANDBY (show stopped) without active Locate/Test-Pose, keep all 512 DMX channels at 0
+    // In STANDBY (show stopped) without active Locate/Test-Pose, keep all DMX channels across all universes at 0
     if (frame.standby && !locating && !activePose) {
-      return this.universe;
+      return this.universes;
     }
     const cA = frame.cA || [1, 0, 0.5];
     const cB = frame.cB || [0, 0.8, 1];
@@ -241,6 +261,7 @@ export class DmxUniverseEngine {
       const profile = profileMap[fx.profileId || fx.type];
       if (!profile || !Array.isArray(profile.channels)) continue;
 
+      const uBuf = this.getUniverseBuffer(fx.universe);
       const base = Math.max(0, Math.min(511, (Number(fx.addr) || 1) - 1));
       const isLoc = locating === fx.id;
       const isPose = activePose && activePose.id === fx.id;
@@ -606,15 +627,27 @@ export class DmxUniverseEngine {
           default:
             val = 0;
         }
-        this.universe[dmxIdx] = val;
+        uBuf[dmxIdx] = val;
       }
     }
-    return this.universe;
+    return this.universes;
   }
 
-  toBase64() {
+  toBase64(uNum = 0) {
+    const buf = this.universes.get(uNum) || this.universe;
+    if (typeof Buffer !== 'undefined' && typeof btoa === 'undefined') {
+      return Buffer.from(buf).toString('base64');
+    }
     let bin = '';
-    for (let i = 0; i < 512; i++) bin += String.fromCharCode(this.universe[i]);
+    for (let i = 0; i < 512; i++) bin += String.fromCharCode(buf[i]);
     return btoa(bin);
+  }
+
+  toMultiUniverseBase64() {
+    const out = {};
+    for (const [uNum] of this.universes) {
+      out[String(uNum)] = this.toBase64(uNum);
+    }
+    return out;
   }
 }

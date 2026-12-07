@@ -2,7 +2,7 @@
 
 ## Voraussetzungen
 
-- **Node.js >= 18** ([nodejs.org](https://nodejs.org/)) — keine `npm install`-Schritte nötig (Zero Dependencies).
+- **Node.js >= 22.18 (LTS)** ([nodejs.org](https://nodejs.org/)) — bringt natives TypeScript-Ausführen und eingebautes `node:sqlite` mit. Einmaliges `npm install` lädt `ws` (und Dev-Typen); `start.bat` / `start.sh` erledigen das beim ersten Start automatisch.
 - **Optional: Python 3** für direktes USB-DMX (`dmx-bridge.py`):
   - **Windows:** Keine zusätzlichen `pip`-Pakete nötig (nutzt nativ `ftd2xx.dll` bzw. `kernel32.dll`).
   - **macOS / Linux:** `pip install pyserial` für serielle USB-DMX-Ports.
@@ -13,7 +13,7 @@
 ## Starten
 
 ### Windows
-Doppelklick auf `start.bat` (öffnet automatisch `http://localhost:8765` und startet `node server.js`).
+Doppelklick auf `start.bat` (installiert bei Bedarf einmalig `ws`, öffnet `http://localhost:8765` und startet `node server.js`).
 
 ### macOS / Linux
 ```bash
@@ -23,12 +23,13 @@ chmod +x start.sh
 
 ### Direkt im Terminal (alle Systeme)
 ```bash
+npm install
 npm start
 # oder
 node server.js
 ```
 
-Nach dem Start gibt der Server alle Adressen sowie die aktuelle 6-stellige WLAN-PIN im Terminal aus:
+Nach dem Start gibt der Server alle Adressen, den Pfad zur lokalen SQLite-Datenbank (`data/taktlux.db`) sowie die aktuelle 6-stellige WLAN-PIN im Terminal aus:
 - **Dashboard (PC):** `http://localhost:8765`
 - **Handy / WLAN:** `http://<PC-IP>:8765` (inkl. 6-stelliger `WLAN-PIN`)
 - **Beamer-Visual:** `http://localhost:8765/backdrop` (Alias `/wall`)
@@ -42,20 +43,21 @@ Nach dem Start gibt der Server alle Adressen sowie die aktuelle 6-stellige WLAN-
 | --- | --- | --- |
 | `PORT` | `8765` | HTTP- & WebSocket-Port |
 | `HOST` | `0.0.0.0` | Bind-Adresse (`127.0.0.1` deaktiviert WLAN-Zugriff) |
-| `TAKTLUX_DATA_DIR` | `./data` | Verzeichnis für `config.json`, DJ-Logo und OFL-Cache |
+| `TAKTLUX_DATA_DIR` | `./data` | Verzeichnis für `taktlux.db` (SQLite WAL), DJ-Logo und OFL-Cache |
 | `TAKTLUX_REQUIRE_AUTH` | `false` | Bei `1` / `true` wird PIN-/Token-Login auch auf `localhost` erzwungen |
-| `TAKTLUX_PIN` | *(auto)* | Feste 6-stellige PIN (überschreibt generierte PIN in `config.json`) |
+| `TAKTLUX_PIN` | *(auto)* | Feste 6-stellige PIN (überschreibt generierte PIN in `taktlux.db`) |
 | `TAKTLUX_TOKEN` | *(auto)* | Fester Zugriffstoken für QR-/Link-Login |
 | `TAKTLUX_ALLOWED_ORIGINS` | *(leer)* | Kommagetrennte Zusatz-Origins (z. B. hinter einem Reverse Proxy) |
 
 ---
 
-## Tests ausführen
+## TypeCheck & Tests ausführen
 
-Die integrierte Zero-Dependency-Testsuite prüft Syntax, OFL/QLC+-Parser, DMX-Kollisionen, DMX512-Ausgabe, Show-Engine, Live-HTTP/WebSocket/sACN/OS2L-Integration, Absturzsicherheit, Origin-Prüfung, PIN/QR-Auth und XSS-Escaping:
+Die Testsuite prüft TypeScript-Typen, Syntax, OFL/QLC+-Parser, Multi-Universe DMX-Compiler, SQLite-Datenbank, DOM-freie Show-Engine, Headless Node-Engine-Host, Live-HTTP/`ws`/sACN/OS2L-Integration, Absturzsicherheit, Origin-Prüfung, PIN/QR-Auth und XSS-Escaping:
 
 ```bash
+npm run typecheck
 npm test
-# oder
+# oder direkt:
 node tests/verify.mjs
 ```

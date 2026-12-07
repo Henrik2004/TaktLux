@@ -2,6 +2,23 @@
 
 All notable changes to **TaktLux** are documented in this file.
 
+## [Unreleased]
+
+### Security & Stability
+- **Crash Fixes:** Rejected non-object WebSocket payloads (`null`, primitives, arrays) in `WsHub`, wrapped the HTTP router in a top-level `try/catch`, and handled malformed `DELETE /api/fixtures/%E0%A4%A` encodings with HTTP `400`.
+- **Origin & Fetch Metadata Validation:** Enforced strict `Origin` checks on HTTP and WebSocket upgrades (plus `Sec-Fetch-Site`, `Referer` fallback, and security response headers) and restricted `/data/` strictly to uploaded DJ logos.
+- **PIN & QR-Code Token Access Control:** Added 6-digit PIN + 128-bit QR token authentication for LAN access with `302` token-to-`HttpOnly; SameSite=Lax` cookie exchange, brute-force rate limiting, live PIN rotate/toggle in the Wi-Fi dialog, and native `<dialog id="authPinDialog">`.
+- **XSS Hardening:** Escaped all dynamic fixture/MIDI/audio/COM names before `innerHTML` with `escHtml()` (including single quotes).
+- **Cross-Browser Audio & UX:** Improved Firefox/Edge/Safari `getDisplayMedia` handling, pre-resumed `AudioContext` inside user gestures, added dynamic reading duration + hover-pause on toasts, and added a persistent audio hint box.
+
+### Architecture & Performance
+- **Modular TypeScript Backend & `ws`:** Split `server.js` into typed modules under `src/server/*.ts` + `src/types/models.ts` (natively runnable on Node.js >= 22.18 with `npm run typecheck`) and replaced custom RFC-6455 framing with `ws`.
+- **Modular Frontend ES Modules:** Split `public/js/app.js` into focused modules under `public/js/modules/` (`ui-helpers`, `audio-capture`, `live-cues-colors-ui`, `hardware-ui`, `fixture-builder-ui`, `show-desk-ui`).
+- **Local SQLite Database (`node:sqlite`, WAL Mode):** Replaced flat JSON writes with relational tables (`cues`, `scenes`, `effects`, `rigs`, `fixture_profiles`, `kv_settings`) in `data/taktlux.db`, automatic migration from `config.json`, and `/api/cues`, `/api/scenes`, `/api/effects` endpoints.
+- **True Multi-Universe DMX512 Output (`0–15`):** Upgraded `DmxUniverseEngine` (`computeUniverses`) and `DmxOutputManager` to transmit independent Art-Net and sACN universes concurrently.
+- **DOM-Free ShowEngine & Headless Node Engine Host:** Extracted browser audio capture into `BrowserAudioCapture`, added `feedExternalAudio()`, and added `ServerEngineHost` (`/api/engine/status`, `/api/engine/command`) to drive shows, multi-universe DMX, OS2L, and `/visual` streams directly from Node.js.
+- **Repo-Managed GitHub Wiki:** Added `wiki/` documentation and `.github/workflows/wiki.yml`.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added

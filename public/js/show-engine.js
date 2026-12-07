@@ -361,13 +361,14 @@ export function buildPresetRig(name) {
 
 export class ShowEngine {
   constructor() {
+    this.audioCapture = null;
+    this.externalAudio = null;
+    this.externalAudioAt = 0;
     this.audioCtx = null;
     this.analyser = null;
-    this.sourceNode = null;
-    this.mediaStream = null;
     this.freqData = null;
     this.timeData = null;
-    this.audioMode = 'demo'; // 'demo' | 'mic' | 'system'
+    this.audioMode = 'demo'; // 'demo' | 'mic' | 'system' | 'external'
     this.demoBpm = 128;
 
     // Analyzer history
@@ -523,133 +524,71 @@ export class ShowEngine {
     this._setLook();
   }
 
-  async startMicAudio(deviceId = '') {
-    this.stopAudio();
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const preCtx = AudioCtx ? new AudioCtx({ latencyHint: 'interactive' }) : null;
-    try {
-      const constraints = {
-        audio: {
-          deviceId: deviceId ? { exact: deviceId } : undefined,
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-        video: false,
+  attachAudioCapture(capture) {
+    this.audioCapture = capture || null;
+    if (this.audioCapture) {
+      this.audioCapture.onModeChanged = (mode) => {
+        if (mode === 'demo') {
+          this.audioMode = 'demo';
+          this.audioCtx = null;
+          this.analyser = null;
+          this.freqData = null;
+          this.timeData = null;
+        } else {
+          this.audioMode = mode;
+          this.audioCtx = this.audioCapture.audioCtx;
+          this.analyser = this.audioCapture.analyser;
+          this.freqData = this.audioCapture.freqData;
+          this.timeData = this.audioCapture.timeData;
+        }
+        if (typeof this.onAudioModeChanged === 'function') this.onAudioModeChanged(this.audioMode);
       };
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-      await this._attachStream(stream, 'mic', preCtx);
-    } catch (err) {
-      if (preCtx) { try { preCtx.close(); } catch (_) {} }
-      throw err;
     }
+  }
+
+  feedExternalAudio(metrics) {
+    if (!metrics || !Array.isArray(metrics.bands)) return;
+    this.externalAudio = metrics;
+    this.externalAudioAt = Date.now();
+    this.audioMode = 'external';
+  }
+
+  async startMicAudio(deviceId = '') {
+    if (!this.audioCapture) {
+      throw new Error('BrowserAudioCapture nicht initialisiert.');
+    }
+    this.externalAudio = null;
+    await this.audioCapture.startMicAudio(deviceId);
+    this.audioCtx = this.audioCapture.audioCtx;
+    this.analyser = this.audioCapture.analyser;
+    this.freqData = this.audioCapture.freqData;
+    this.timeData = this.audioCapture.timeData;
+    this.audioMode = 'mic';
   }
 
   async startSystemAudio() {
-    this.stopAudio();
-    const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
-    const isFirefox = /firefox/i.test(ua);
-    const isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(ua);
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    const preCtx = AudioCtx ? new AudioCtx({ latencyHint: 'interactive' }) : null;
-
-    const primaryOpts = isFirefox
-      ? { video: true, audio: true }
-      : {
-          video: { width: 160, height: 90, frameRate: 5 },
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-          systemAudio: 'include',
-          windowAudio: 'window',
-          selfBrowserSurface: 'exclude',
-          surfaceSwitching: 'include',
-        };
-
-    let stream;
-    try {
-      try {
-        stream = await navigator.mediaDevices.getDisplayMedia(primaryOpts);
-      } catch (err) {
-        if (err && (err.name === 'OverconstrainedError' || err.name === 'TypeError')) {
-          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-        } else {
-          throw err;
-        }
-      }
-
-      const audioTracks = stream.getAudioTracks();
-      if (!audioTracks.length) {
-        stream.getTracks().forEach(t => t.stop());
-        if (isFirefox) {
-          throw new Error('Firefox unterstützt aktuell kein System-/App-Audio über Bildschirmfreigabe. Nutze Chrome/Edge oder wähle „Audio-Eingang / Line-In“ (z. B. Stereo Mix / VB-Cable).');
-        }
-        if (isSafari) {
-          throw new Error('Safari unterstützt kein System-Audio über Bildschirmfreigabe. Nutze Chrome/Edge oder wähle „Audio-Eingang / Line-In“ (z. B. BlackHole).');
-        }
-        throw new Error('Kein System-Audio freigegeben! Bitte im Teilen-Dialog „Systemaudio teilen“ oder „Tab-/App-Audio teilen“ anhaken.');
-      }
-
-      if (isFirefox) {
-        // In Firefox, stopping the video track can terminate the display capture session.
-        stream.getVideoTracks().forEach(t => { t.enabled = false; });
-        this._rawDisplayStream = stream;
-      } else {
-        // Keep only audio tracks on Chromium to save GPU/CPU
-        stream.getVideoTracks().forEach(t => t.stop());
-      }
-
-      const audioOnly = new MediaStream(audioTracks);
-      await this._attachStream(audioOnly, 'system', preCtx);
-    } catch (err) {
-      if (preCtx && this.audioCtx !== preCtx) {
-        try { preCtx.close(); } catch (_) {}
-      }
-      throw err;
+    if (!this.audioCapture) {
+      throw new Error('BrowserAudioCapture nicht initialisiert.');
     }
-  }
-
-  async _attachStream(stream, mode, existingCtx = null) {
-    this.mediaStream = stream;
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    this.audioCtx = existingCtx || new AudioCtx({ latencyHint: 'interactive' });
-    if (this.audioCtx.state === 'suspended') {
-      try { await this.audioCtx.resume(); } catch (_) {}
-    }
-    this.analyser = this.audioCtx.createAnalyser();
-    this.analyser.fftSize = 2048;
-    this.analyser.smoothingTimeConstant = 0.15;
-    this.sourceNode = this.audioCtx.createMediaStreamSource(stream);
-    this.sourceNode.connect(this.analyser);
-    this.freqData = new Float32Array(this.analyser.frequencyBinCount);
-    this.timeData = new Float32Array(this.analyser.fftSize);
-    this.audioMode = mode;
-    if (typeof this.onAudioModeChanged === 'function') this.onAudioModeChanged(mode);
-    stream.getAudioTracks()[0].addEventListener('ended', () => {
-      if (this.audioMode === mode) this.useDemoMode();
-    });
+    this.externalAudio = null;
+    await this.audioCapture.startSystemAudio();
+    this.audioCtx = this.audioCapture.audioCtx;
+    this.analyser = this.audioCapture.analyser;
+    this.freqData = this.audioCapture.freqData;
+    this.timeData = this.audioCapture.timeData;
+    this.audioMode = 'system';
   }
 
   stopAudio() {
-    if (this._rawDisplayStream) {
-      this._rawDisplayStream.getTracks().forEach(t => t.stop());
-      this._rawDisplayStream = null;
+    if (this.audioCapture) {
+      this.audioCapture.stop();
     }
-    if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach(t => t.stop());
-      this.mediaStream = null;
-    }
-    if (this.sourceNode) {
-      try { this.sourceNode.disconnect(); } catch (_) {}
-      this.sourceNode = null;
-    }
-    if (this.audioCtx) {
-      try { this.audioCtx.close(); } catch (_) {}
-      this.audioCtx = null;
-    }
+    this.externalAudio = null;
+    this.externalAudioAt = 0;
+    this.audioCtx = null;
     this.analyser = null;
+    this.freqData = null;
+    this.timeData = null;
   }
 
   useDemoMode(bpm = this.demoBpm) {
@@ -883,6 +822,46 @@ export class ShowEngine {
     return { bands, rms, bassLin, beat, roll, rollIoi, centroid };
   }
 
+  _analyzeFromSample(sample) {
+    const bands = new Float32Array(NB);
+    const srcBands = Array.isArray(sample?.bands) ? sample.bands : [];
+    for (let b = 0; b < NB; b++) {
+      bands[b] = clamp(Number(srcBands[b]) || 0, 0, 1);
+    }
+    const rms = clamp(Number(sample?.rms) || 0, 0, 1);
+    const bassLin = clamp(Number(sample?.bassLin) || ((bands[0] + bands[1] + bands[2]) / 3), 0, 1);
+    const bassE = bassLin * bassLin;
+    let avg = 0;
+    for (let i = 0; i < 86; i++) avg += this.bassHist[i];
+    avg /= 86;
+    this.bassHist[this.bassHistPos] = bassE;
+    this.bassHistPos = (this.bassHistPos + 1) % 86;
+
+    const thr = 2.05 - this.settings.sensitivity * 0.85;
+    let beat = Boolean(sample?.beat);
+    if (!beat && bassE > avg * thr && bassE > 1.5e-4 && bassE > this.prevBassE && (this.time - this.lastBeatTime) > 0.26) {
+      beat = true;
+    }
+    if (beat) {
+      const bdt = this.time - this.lastBeatTime;
+      this.lastBeatTime = this.time;
+      if (!this.settings.bpmLock && bdt > 0.25 && bdt < 2.0) {
+        let norm = bdt;
+        while (norm > 0.667) norm *= 0.5;
+        while (norm < 0.333) norm *= 2.0;
+        const k = Math.abs(norm - this.period) < this.period * 0.2 ? 0.22 : 0.07;
+        this.period += (norm - this.period) * k;
+        this.bpm = clamp(60 / this.period, 80, 185);
+      }
+    }
+    this.prevBassE = bassE;
+
+    const centroid = Number.isFinite(sample?.centroid) ? Number(sample.centroid) : 0;
+    const roll = Boolean(sample?.roll);
+    const rollIoi = Number.isFinite(sample?.rollIoi) ? Number(sample.rollIoi) : 1.0;
+    return { bands, rms, bassLin, beat, roll, rollIoi, centroid };
+  }
+
   _analyzeDemo(dt) {
     // 64-beat realistic DJ cycle:
     //  0..24: Groove / Verse
@@ -960,8 +939,11 @@ export class ShowEngine {
     if (this.freeze) return this.buildFrameState();
 
     this.time += dt;
-    const live = this.audioMode !== 'demo' && this.analyser !== null;
-    const a = live ? this._analyzeLive(dt) : this._analyzeDemo(dt);
+    const hasExternal = this.audioMode === 'external' && this.externalAudio && (Date.now() - this.externalAudioAt < 1500);
+    const live = this.audioMode !== 'demo' && (hasExternal || this.analyser !== null);
+    const a = hasExternal
+      ? this._analyzeFromSample(this.externalAudio)
+      : (live ? this._analyzeLive(dt) : this._analyzeDemo(dt));
 
     const { bands, rms, bassLin, beat, roll, rollIoi, centroid } = a;
     this.rms = rms;

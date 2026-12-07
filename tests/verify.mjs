@@ -79,11 +79,14 @@ await test('Built-in fixtures/*.json load cleanly (>= 14 profiles)', () => {
   assert.ok(profiles.up_mh1915_23ch && profiles.up_mh1915_23ch.channels.length === 23, 'up_mh1915_23ch 23ch missing');
 });
 
-await test('Node.js syntax check on server.js and all public/js/*.js', () => {
+await test('Node.js syntax check on server.js and all public/js/*.js + public/js/modules/*.js', () => {
   execFileSync(process.execPath, ['--check', path.join(ROOT, 'server.js')], { stdio: 'pipe' });
-  const jsDir = path.join(ROOT, 'public', 'js');
-  for (const file of fs.readdirSync(jsDir).filter(f => f.endsWith('.js'))) {
-    execFileSync(process.execPath, ['--check', path.join(jsDir, file)], { stdio: 'pipe' });
+  const jsDirs = [path.join(ROOT, 'public', 'js'), path.join(ROOT, 'public', 'js', 'modules')];
+  for (const jsDir of jsDirs) {
+    if (!fs.existsSync(jsDir)) continue;
+    for (const file of fs.readdirSync(jsDir).filter(f => f.endsWith('.js'))) {
+      execFileSync(process.execPath, ['--check', path.join(jsDir, file)], { stdio: 'pipe' });
+    }
   }
 });
 
@@ -99,13 +102,66 @@ const hwBridges = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'ha
 const showEngineMod = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'show-engine.js')).href);
 const i18n = await import(pathToFileURL(path.join(ROOT, 'public', 'js', 'i18n.js')).href);
 
-await test('All static getElementById() references in app.js exist in index.html', () => {
+await test('All static getElementById() references in app.js and modules/*.js exist in index.html', () => {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
-  const js = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
+  const modDir = path.join(ROOT, 'public', 'js', 'modules');
+  const modSources = fs.existsSync(modDir)
+    ? fs.readdirSync(modDir).filter(f => f.endsWith('.js')).map(f => fs.readFileSync(path.join(modDir, f), 'utf8'))
+    : [];
+  const js = [fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8'), ...modSources].join('\n');
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
   const refs = [...js.matchAll(/getElementById\('([^']+)'\)/g)].map(m => m[1]);
   const missing = [...new Set(refs.filter(r => !ids.has(r)))];
   assert.deepEqual(missing, [], `Missing DOM IDs in index.html: ${missing.join(', ')}`);
+});
+
+await test('ShowEngine is decoupled from DOM/browser APIs and accepts external audio metrics', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'public', 'js', 'show-engine.js'), 'utf8');
+  assert.equal(/\bwindow\./.test(src), false, 'show-engine.js must not reference window.*');
+  assert.equal(/\bdocument\./.test(src), false, 'show-engine.js must not reference document.*');
+  assert.equal(/\bnavigator\./.test(src), false, 'show-engine.js must not reference navigator.*');
+  assert.equal(/\bAudioContext\b/.test(src), false, 'show-engine.js must not reference AudioContext directly');
+
+  const show = new showEngineMod.ShowEngine();
+  show.setRunning(true);
+  show.feedExternalAudio({
+    bands: [0.95, 0.9, 0.85, 0.6, 0.5, 0.4, 0.3, 0.3, 0.2, 0.2, 0.3, 0.4, 0.5, 0.4, 0.3, 0.2],
+    rms: 0.25,
+    bassLin: 0.9,
+    beat: true,
+    roll: false,
+    rollIoi: 1.0,
+    centroid: 6.5,
+  });
+  const frame = show.step(0.025);
+  assert.equal(show.audioMode, 'external');
+  assert.ok(frame.bass > 0.3, `Expected external audio bass response, got ${frame.bass}`);
+  assert.ok(frame.beatPulse > 0.5, `Expected external beat trigger, got ${frame.beatPulse}`);
+});
+
+await test('DmxUniverseEngine compiles multiple universes (0, 1, 2) independently', () => {
+  const engine = new hwBridges.DmxUniverseEngine();
+  const profiles = loadBuiltinProfiles();
+  const rig = [
+    { id: 'u0_par', profileId: 'rgb_par', dmxEnabled: true, universe: 0, addr: 1, dimLimit: 100 },
+    { id: 'u1_par', profileId: 'rgb_par', dmxEnabled: true, universe: 1, addr: 1, dimLimit: 100 },
+    { id: 'u2_par', profileId: 'rgb_par', dmxEnabled: true, universe: 2, addr: 10, dimLimit: 100 },
+  ];
+  const frame = {
+    master: 1, black: 0, strobeVal: 0, blinder: 0,
+    states: [
+      { id: 'u0_par', inten: 1.0, col: [1, 0, 0] },
+      { id: 'u1_par', inten: 1.0, col: [0, 1, 0] },
+      { id: 'u2_par', inten: 1.0, col: [0, 0, 1] },
+    ],
+  };
+  const universes = engine.computeUniverses(frame, rig, profiles);
+  assert.deepEqual(engine.getActiveUniverseIds(), [0, 1, 2]);
+  assert.deepEqual(Array.from(universes.get(0).slice(0, 3)), [255, 0, 0], 'Universe 0 ch 1-3 must be Red');
+  assert.deepEqual(Array.from(universes.get(1).slice(0, 3)), [0, 255, 0], 'Universe 1 ch 1-3 must be Green');
+  assert.deepEqual(Array.from(universes.get(2).slice(9, 12)), [0, 0, 255], 'Universe 2 ch 10-12 must be Blue');
+  const b64Map = engine.toMultiUniverseBase64();
+  assert.ok(typeof b64Map['0'] === 'string' && typeof b64Map['1'] === 'string' && typeof b64Map['2'] === 'string');
 });
 
 await test('i18n DE and EN dictionaries have identical keys and interpolate variables', () => {
@@ -1494,13 +1550,169 @@ try {
     }
   });
 
-  await test('app.js escapes dynamic names with escHtml before innerHTML', () => {
-    const appSrc = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
-    assert.ok(appSrc.includes("replace(/'/g, '&#39;')"), 'escHtml must escape single quotes too');
-    assert.ok(appSrc.includes('<strong>${escHtml(fx.name)}</strong>'), 'Live DMX summary must escape fx.name');
-    assert.ok(appSrc.includes('value="${escHtml(p.name)}">${escHtml(p.name)}</option>'), 'MIDI port select must escape p.name');
-    assert.ok(appSrc.includes('value="${escHtml(d.deviceId)}">${escHtml(d.label'), 'Audio device select must escape deviceId and label');
-    assert.ok(appSrc.includes('value="${escHtml(p)}">${escHtml(p)}</option>'), 'COM port select must escape port names');
+  await test('app.js and modules/*.js escape dynamic names with escHtml before innerHTML', () => {
+    const modDir = path.join(ROOT, 'public', 'js', 'modules');
+    const allSrc = [
+      fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8'),
+      ...fs.readdirSync(modDir).filter(f => f.endsWith('.js')).map(f => fs.readFileSync(path.join(modDir, f), 'utf8')),
+    ].join('\n');
+    assert.ok(allSrc.includes("replace(/'/g, '&#39;')"), 'escHtml must escape single quotes too');
+    assert.ok(allSrc.includes('<strong>${escHtml(fx.name)}</strong>'), 'Live DMX summary must escape fx.name');
+    assert.ok(allSrc.includes('value="${escHtml(p.name)}">${escHtml(p.name)}</option>'), 'MIDI port select must escape p.name');
+    assert.ok(allSrc.includes('value="${escHtml(d.deviceId)}">${escHtml(d.label'), 'Audio device select must escape deviceId and label');
+    assert.ok(allSrc.includes('value="${escHtml(p)}">${escHtml(p)}</option>'), 'COM port select must escape port names');
+  });
+
+  await test('Local SQLite DB (taktlux.db) persists Cues, Scenes & Effects via CRUD API', async () => {
+    assert.ok(fs.existsSync(path.join(TEMP_DATA, 'taktlux.db')), 'taktlux.db must exist in DATA_DIR');
+
+    // Built-in effects are seeded automatically
+    const rEff0 = await fetch(base + '/api/effects');
+    assert.equal(rEff0.status, 200);
+    const eff0 = await rEff0.json();
+    assert.ok(Array.isArray(eff0.effects) && eff0.effects.length >= 4, 'Built-in effects must be seeded in SQLite');
+
+    // Create + read + delete custom effect
+    const rEffPost = await fetch(base + '/api/effects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ effect: { id: 'custom-fan-fx', name: 'Fan Sweep', category: 'movement', pattern: 'cross_fan', speed: 0.7, size: 0.5, spread: 0.3 } }),
+    });
+    assert.equal(rEffPost.status, 200);
+    const eff1 = await (await fetch(base + '/api/effects')).json();
+    assert.ok(eff1.effects.some(e => e.id === 'custom-fan-fx'), 'Saved custom effect must be returned from SQLite');
+
+    const rEffDel = await fetch(base + '/api/effects/custom-fan-fx', { method: 'DELETE' });
+    assert.equal(rEffDel.status, 200);
+    const eff2 = await (await fetch(base + '/api/effects')).json();
+    assert.equal(eff2.effects.some(e => e.id === 'custom-fan-fx'), false, 'Deleted effect must be removed');
+
+    // Cues CRUD
+    const rCuePost = await fetch(base + '/api/cues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cue: { id: 'cue_db_1', slot: 0, name: 'DB Cue 1', palette: -2, customColors: ['#ff0000', '#0000ff', '#ffffff'], customColorCount: 2, intensity: 0.95 } }),
+    });
+    assert.equal(rCuePost.status, 200);
+    const cuesRes = await (await fetch(base + '/api/cues')).json();
+    assert.ok(cuesRes.cues.some(c => c.id === 'cue_db_1' && c.name === 'DB Cue 1'));
+
+    // Scenes CRUD
+    const rScPost = await fetch(base + '/api/scenes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scene: { id: 'sc_db_1', sortOrder: 0, name: 'DB Scene 1', fadeTime: 2.0, groupMasters: { A: 1, B: 0.8, C: 1, D: 1 } } }),
+    });
+    assert.equal(rScPost.status, 200);
+    const scRes = await (await fetch(base + '/api/scenes')).json();
+    assert.ok(scRes.scenes.some(s => s.id === 'sc_db_1' && s.name === 'DB Scene 1'));
+  });
+
+  await test('Multi-Universe DMX server output transmits independent Art-Net / sACN universes (U0 & U1)', async () => {
+    const udpRx = dgram.createSocket('udp4');
+    await new Promise(res => udpRx.bind(0, '127.0.0.1', res));
+    const sacnPort = udpRx.address().port;
+    const receivedByUniv = new Map();
+    udpRx.on('message', (pkt) => {
+      if (pkt.length === 638) {
+        const univ = pkt.readUInt16BE(113);
+        receivedByUniv.set(univ, pkt);
+      }
+    });
+
+    const dash = await openWebSocket(TEST_PORT, '/');
+    dash.sendJson({ type: 'hello', role: 'dashboard' });
+    await dash.nextMessage();
+
+    dash.sendJson({
+      type: 'hw_config',
+      sacn: { enabled: true, host: '127.0.0.1', port: sacnPort, universe: 10, priority: 110 },
+    });
+    await new Promise(r => setTimeout(r, 80));
+
+    const u0 = Buffer.alloc(512, 0);
+    const u1 = Buffer.alloc(512, 0);
+    u0[0] = 111;
+    u1[0] = 222;
+    dash.sendJson({
+      type: 'dmx_frame',
+      universes: {
+        '0': u0.toString('base64'),
+        '1': u1.toString('base64'),
+      },
+    });
+    await new Promise(r => setTimeout(r, 100));
+
+    assert.ok(receivedByUniv.has(10), 'Must receive sACN packet for base universe 10 (offset 0)');
+    assert.ok(receivedByUniv.has(11), 'Must receive sACN packet for universe 11 (offset 1)');
+    assert.equal(receivedByUniv.get(10)[126], 111, 'Universe 10 Ch1 payload mismatch');
+    assert.equal(receivedByUniv.get(11)[126], 222, 'Universe 11 Ch1 payload mismatch');
+
+    dash.close();
+    udpRx.close();
+  });
+
+  await test('Node.js ServerEngineHost runs headless (no browser) and streams live frames + DMX', async () => {
+    const udpRx = dgram.createSocket('udp4');
+    await new Promise(res => udpRx.bind(0, '127.0.0.1', res));
+    const sacnPort = udpRx.address().port;
+    const rxPackets = [];
+    udpRx.on('message', (pkt) => rxPackets.push(pkt));
+
+    // Configure a 2-universe rig + sACN target
+    await fetch(base + '/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sacn: { enabled: true, host: '127.0.0.1', port: sacnPort, universe: 20, priority: 100 },
+        rigFixtures: [
+          { id: 'srv_u0', name: 'Headless PAR U0', profileId: 'rgb_par', dmxEnabled: true, universe: 0, addr: 1, dimLimit: 100 },
+          { id: 'srv_u1', name: 'Headless PAR U1', profileId: 'rgb_par', dmxEnabled: true, universe: 1, addr: 1, dimLimit: 100 },
+        ],
+      }),
+    });
+
+    // Connect ONLY a /visual client (zero dashboard browsers!)
+    const vis = await openWebSocket(TEST_PORT, '/');
+    vis.sendJson({ type: 'hello', role: 'visual' });
+    await vis.nextMessage();
+
+    // Start Node engine via HTTP API
+    const rStart = await fetch(base + '/api/engine/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'start' }),
+    });
+    assert.equal(rStart.status, 200);
+    const startJson = await rStart.json();
+    assert.equal(startJson.engine.running, true);
+    assert.equal(startJson.engine.serverDriven, true);
+
+    // Visual client must receive server-driven frames
+    let gotServerFrame = false;
+    for (let i = 0; i < 6; i++) {
+      const m = JSON.parse(await vis.nextMessage(2000));
+      if (m.type === 'frame' && m.serverDriven === true) {
+        gotServerFrame = true;
+        break;
+      }
+    }
+    assert.ok(gotServerFrame, 'Visual client must receive live frames directly from Node ServerEngineHost');
+    await new Promise(r => setTimeout(r, 80));
+    assert.ok(rxPackets.length >= 2, `Expected headless Node engine to transmit sACN packets, got ${rxPackets.length}`);
+
+    // Stop Node engine cleanly
+    const rStop = await fetch(base + '/api/engine/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'stop' }),
+    });
+    assert.equal(rStop.status, 200);
+    const stopJson = await rStop.json();
+    assert.equal(stopJson.engine.running, false);
+
+    vis.close();
+    udpRx.close();
   });
 } finally {
   if (serverProc) {

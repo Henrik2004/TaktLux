@@ -36,7 +36,7 @@
     <a class="btn" href="https://github.com/Henrik2004/TaktLux">Quellcode ansehen</a>
   </p>
   <ul class="facts">
-    <li>GPL-3.0</li><li>Node.js 18+</li><li>Keine npm-Abhängigkeiten</li><li>Oberfläche DE / EN</li>
+    <li>GPL-3.0</li><li>Node.js 22+</li><li>SQLite lokal</li><li>Multi-Universe DMX</li><li>Oberfläche DE / EN</li>
   </ul>
   <figure>
     <img src="img/auto.webp" width="1440" height="900" alt="AUTO-Ansicht mit Bühnen-Vorschau, Performance-Pads, Live-Cues und Farbmixer">
@@ -68,7 +68,7 @@
   <div class="grid">
     <article><h3>Audio-Analyse</h3><p>16-Band-FFT mit Beat-, Build-Up- und Drop-Erkennung, 6 speicherbare Live-Cues und 1–3 Live-Farben.</p></article>
     <article><h3>Moving Heads</h3><p>8 Pan/Tilt-Choreografien mit Live-Reglern für Tempo und Radius, Limits und Invert pro Lampe.</p></article>
-    <article><h3>Handy als Fernbedienung</h3><p>QR-Code scannen und die Show im selben WLAN steuern. Als PWA auf den Startbildschirm legbar.</p></article>
+    <article><h3>Handy als Fernbedienung</h3><p>QR-Code scannen oder 6-stellige PIN eingeben und die Show sicher im selben WLAN steuern. Als PWA auf den Startbildschirm legbar.</p></article>
     <article><h3>Fixtures</h3><p>Eigener Kanal-Editor mit 42 Kanal-Rollen, Online-Suche in der Open Fixture Library, Import von OFL- und QLC+-Dateien.</p></article>
     <article><h3>Pausen und Standby</h3><p>Kein DMX-Signal vor „Show starten“. Bei Stille: ruhiges Programm, Weiterlaufen, Ambiente oder Ausblenden.</p></article>
     <article><h3>Show sichern</h3><p>Rig, Patch, Farben und Hardware-Einstellungen als eine <code>.taktlux.json</code> exportieren und importieren.</p></article>
@@ -83,8 +83,8 @@
     <thead><tr><th>Ausgang</th><th>Details</th></tr></thead>
     <tbody>
       <tr><td>USB-DMX</td><td>Enttec Open DMX / FTDI und Enttec DMX USB Pro. Benötigt Python 3, unter macOS und Linux zusätzlich <code>pyserial</code>.</td></tr>
-      <tr><td>Art-Net</td><td>UDP, Port 6454</td></tr>
-      <tr><td>sACN (E1.31)</td><td>Multicast oder Unicast, Port 5568</td></tr>
+      <tr><td>Art-Net</td><td>UDP, Port 6454 — Multi-Universe (0–15)</td></tr>
+      <tr><td>sACN (E1.31)</td><td>Multicast oder Unicast, Port 5568 — Multi-Universe</td></tr>
       <tr><td>Wolfmix W1</td><td>OS2L (MK1 und MK2 über WTOOLS), MIDI-Clock und Preset-Wechsel (MK2)</td></tr>
     </tbody>
   </table>
@@ -94,12 +94,13 @@
 <section id="start">
   <h2>In drei Schritten starten</h2>
   <ol class="steps">
-    <li><a href="https://nodejs.org/">Node.js</a> ab Version 18 installieren.</li>
+    <li><a href="https://nodejs.org/">Node.js</a> ab Version 22.18 (LTS) installieren.</li>
     <li>TaktLux herunterladen oder klonen:
       <pre><code>git clone https://github.com/Henrik2004/TaktLux.git
-cd TaktLux</code></pre></li>
+cd TaktLux
+npm install</code></pre></li>
     <li>Unter Windows <code>start.bat</code> doppelklicken, unter macOS/Linux <code>./start.sh</code> ausführen, oder:
-      <pre><code>node server.js</code></pre></li>
+      <pre><code>npm start</code></pre></li>
   </ol>
   <p>Das Dashboard läuft dann auf <code>http://localhost:8765</code>. Zum Ausprobieren ohne Musik und Lampen gibt es die Demo-Modi mit 128 und 142 BPM.</p>
 
@@ -121,6 +122,7 @@ cd TaktLux</code></pre></li>
   <h2>Mitmachen</h2>
   <p>Neue Bewegungsmuster, Visuals, Fixture-Profile, Übersetzungen oder Bugfixes sind willkommen.</p>
   <p class="actions">
+    <a class="btn" href="https://github.com/Henrik2004/TaktLux/wiki">Wiki &amp; Doku</a>
     <a class="btn" href="https://github.com/Henrik2004/TaktLux/blob/master/CONTRIBUTING.md">Contributing-Guide</a>
     <a class="btn" href="https://github.com/Henrik2004/TaktLux/issues">Issues</a>
     <a class="btn" href="https://github.com/Henrik2004/TaktLux/blob/master/CHANGELOG.md">Changelog</a>

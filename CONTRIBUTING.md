@@ -22,11 +22,12 @@ You don't need to be a DMX expert or write massive PRs to help — every contrib
 ## Contributing Features & Code
 
 1. **Fork & Branch:** Create a feature or fix branch from `master`.
-2. **Keep it Zero-Dependency & Local-First:** TaktLux intentionally runs with a zero-dependency Node.js backend (`server.js`) and vanilla ES modules (`public/js/`) — no build step, no cloud, no accounts. Please avoid introducing external npm packages unless discussed in an issue first.
+2. **Keep it Minimal-Dependency & Local-First:** TaktLux runs locally on Node.js (`>= 22.18`) with a modular TypeScript backend (`src/server/*.ts` using `ws` and built-in `node:sqlite`, executed natively without a bundler) and modular browser ES modules (`public/js/` & `public/js/modules/`). Avoid adding unnecessary npm dependencies unless discussed in an issue first.
 3. **Add/Update Translations:** When adding visible UI text, add both `de` and `en` keys in `public/js/i18n.js` (the test suite checks key parity automatically).
-4. **Run the Verification Suite:** Make sure all checks pass locally before opening your PR:
+4. **Run TypeCheck & Verification Suite:** Make sure all checks pass locally before opening your PR:
    ```bash
-   node tests/verify.mjs
+   npm run typecheck
+   npm test
    ```
 5. **Open a Pull Request:** Describe what your change does and why it's useful. If you want feedback on a larger feature idea before coding, feel free to open a **Feature Request** issue first!
 
@@ -68,9 +69,9 @@ Supported channel roles:
 
 ---
 
-## Running Tests
+## Running Checks & Tests
 ```bash
+npm install
+npm run typecheck
 npm test
-# or directly:
-node tests/verify.mjs
 ```

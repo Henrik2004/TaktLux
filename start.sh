@@ -4,8 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Fehler: Node.js (>= 18) wurde nicht gefunden. Bitte unter https://nodejs.org/ installieren."
+  echo "Fehler: Node.js (>= 22.18) wurde nicht gefunden. Bitte unter https://nodejs.org/ installieren."
   exit 1
+fi
+
+if [ ! -d "node_modules/ws" ]; then
+  echo "Installiere Abhaengigkeiten (einmalig)..."
+  npm install --omit=dev
 fi
 
 PORT="${PORT:-8765}"
