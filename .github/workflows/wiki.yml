@@ -1,0 +1,59 @@
+name: Sync GitHub Wiki
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'wiki/**'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  sync-wiki:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sync wiki/ directory to GitHub Wiki repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          WIKI_URL="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.wiki.git"
+          WIKI_DIR="$(mktemp -d)"
+
+          if ! git clone "${WIKI_URL}" "${WIKI_DIR}" 2>/dev/null; then
+            echo "::error::Konnte das GitHub Wiki-Repository (${REPO}.wiki.git) nicht klonen."
+            echo "::notice::Bitte auf GitHub einmalig unter Settings -> Features -> Wikis aktivieren und im Tab 'Wiki' eine erste Seite erstellen, dann diesen Workflow erneut starten."
+            exit 1
+          fi
+
+          # Remove previously synced files (keep .git directory)
+          find "${WIKI_DIR}" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+
+          # Copy all markdown/assets from wiki/
+          cp -R wiki/. "${WIKI_DIR}/"
+
+          cd "${WIKI_DIR}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki ist bereits aktuell — keine Änderungen zu pushen."
+            exit 0
+          fi
+
+          git commit -m "Sync wiki from ${COMMIT_SHA:0:7}"
+          git push origin HEAD
