@@ -522,9 +522,24 @@ export function createHttpHandler(ctx: HttpRouterContext) {
       }
 
       if (pathname === '/api/project/export' && method === 'GET') {
+        let logoDataUrl = '';
+        if (typeof appConfig.logoUrl === 'string' && appConfig.logoUrl.startsWith('/data/')) {
+          const cleanName = path.basename(appConfig.logoUrl.split('?')[0]);
+          const mLogo = cleanName.match(/^dj-logo\.(png|jpg|jpeg|webp|svg)$/i);
+          if (mLogo) {
+            const fp = path.resolve(DATA_DIR, cleanName);
+            if (fp.startsWith(DATA_DIR + path.sep) && fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+              try {
+                const ext = mLogo[1].toLowerCase();
+                const mimeType = ext === 'svg' ? 'image/svg+xml' : (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : `image/${ext}`;
+                logoDataUrl = `data:${mimeType};base64,${fs.readFileSync(fp).toString('base64')}`;
+              } catch (_) {}
+            }
+          }
+        }
         const bundle = {
           format: 'taktlux-project',
-          version: 2,
+          version: 3,
           exportedAt: new Date().toISOString(),
           show: appConfig.show,
           rigFixtures: appConfig.rigFixtures,
@@ -533,6 +548,12 @@ export function createHttpHandler(ctx: HttpRouterContext) {
           liveCues: appConfig.liveCues,
           deskScenes: appConfig.deskScenes || appConfig.concertScenes || null,
           effects: ctx.db.getEffects().filter(e => !e.builtin),
+          logoDataUrl,
+          usbdmx: {
+            enabled: false,
+            port: appConfig.usbdmx?.port || '',
+            protocol: appConfig.usbdmx?.protocol || 'open_dmx',
+          },
           midi: appConfig.midi,
           os2l: appConfig.os2l,
           artnet: appConfig.artnet,
@@ -548,7 +569,7 @@ export function createHttpHandler(ctx: HttpRouterContext) {
 
       if (pathname === '/api/project/import' && method === 'POST') {
         try {
-          const body = JSON.parse((await readBody(req)).toString('utf8'));
+          const body = JSON.parse((await readBody(req, 16 * 1024 * 1024)).toString('utf8'));
           if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Ungültige Projektdatei');
           if (body.show && typeof body.show === 'object') appConfig.show = { ...appConfig.show, ...body.show };
           if (Array.isArray(body.rigFixtures)) appConfig.rigFixtures = body.rigFixtures;
@@ -560,6 +581,25 @@ export function createHttpHandler(ctx: HttpRouterContext) {
           if (Array.isArray(body.effects)) {
             for (const eff of body.effects) ctx.db.upsertEffect({ ...eff, builtin: false });
             appConfig.effects = ctx.db.getEffects();
+          }
+          if (typeof body.logoDataUrl === 'string') {
+            const match = body.logoDataUrl.match(/^data:image\/(png|jpeg|webp|svg\+xml);base64,([A-Za-z0-9+/=]+)$/);
+            if (match) {
+              const ext = match[1] === 'svg+xml' ? 'svg' : match[1] === 'jpeg' ? 'jpg' : match[1];
+              const fileName = `dj-logo.${ext}`;
+              fs.writeFileSync(path.join(DATA_DIR, fileName), Buffer.from(match[2], 'base64'));
+              appConfig.logoUrl = `/data/${fileName}?v=${Date.now()}`;
+            } else if (body.logoDataUrl === '') {
+              appConfig.logoUrl = '';
+            }
+          }
+          if (body.usbdmx && typeof body.usbdmx === 'object') {
+            appConfig.usbdmx = {
+              ...appConfig.usbdmx,
+              port: typeof body.usbdmx.port === 'string' ? body.usbdmx.port : (appConfig.usbdmx?.port || ''),
+              protocol: typeof body.usbdmx.protocol === 'string' ? body.usbdmx.protocol : (appConfig.usbdmx?.protocol || 'open_dmx'),
+              enabled: false,
+            };
           }
           if (body.midi && typeof body.midi === 'object') appConfig.midi = { ...appConfig.midi, ...body.midi };
           if (body.os2l && typeof body.os2l === 'object') appConfig.os2l = { ...appConfig.os2l, ...body.os2l };

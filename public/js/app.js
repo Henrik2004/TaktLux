@@ -1119,6 +1119,7 @@ async function loadConfig() {
     engine.loadRigPreset(presetVal);
   }
   if (appConfig.logoUrl) renderer.setLogo(appConfig.logoUrl);
+  else renderer.setLogo('');
 
   syncRigPresetValue(presetVal);
   backdropPatternSelect.value = String(engine.settings.backdropPattern ?? -1);
@@ -1923,7 +1924,10 @@ const { openFixtureBuilder, renderCustomProfilesList } = fixtureBuilderUI;
 // ---------------------------------------------------------------------------
 document.getElementById('exportProjectBtn').addEventListener('click', () => {
   persistRig(true);
-  window.location.href = '/api/project/export';
+  persistShowConfig();
+  setTimeout(() => {
+    window.location.href = '/api/project/export';
+  }, 80);
   showToast('Show-Projekt (.taktlux.json) wird heruntergeladen');
 });
 

@@ -1286,20 +1286,30 @@ try {
     assert.equal(data3.custom['test-par-6ch'], undefined);
   });
 
-  await test('GET /api/project/export & POST /api/project/import round-trip works', async () => {
+  await test('GET /api/project/export & POST /api/project/import round-trip works (incl. DJ logo & USB-DMX protocol)', async () => {
+    // 1x1 PNG pixel data URL
+    const tinyPngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     const importPayload = {
       format: 'taktlux-project',
-      version: 1,
-      show: { preset: 'club', customColorCount: 3, customColors: ['#ff0000', '#00ff00', '#0000ff'] },
+      version: 3,
+      show: { preset: 'club', customColorCount: 3, customColors: ['#ff0000', '#00ff00', '#0000ff'], colorFxMaxColors: 3 },
       rigFixtures: [
         { id: 'imp_1', name: 'Imported MH', t: 0, x: 0.3, y: 0.7, a: 270, profileId: 'moving_head', dmxEnabled: true, addr: 1 },
       ],
+      savedRigs: {
+        MyClubRig: [{ id: 'imp_saved_1', name: 'Saved PAR', t: 8, x: 0.5, y: 0.2, a: 90, profileId: 'rgb_par', dmxEnabled: true, addr: 10 }],
+      },
       liveCues: [
         { name: 'Test Cue 1', palette: -2, customColors: ['#ff0000', '#ffffff', '#0000ff'], customColorCount: 2, intensity: 0.9 },
       ],
       deskScenes: [
         { id: 'sc_test', name: 'Test Scene', groupMasters: { A: 1, B: 1, C: 1, D: 1 }, byGroup: {} },
       ],
+      effects: [
+        { id: 'fx_custom_imp', name: 'Imported Chase', category: 'color', pattern: 'chase', speed: 1.0, size: 1.0, spread: 0.5, params: {} },
+      ],
+      usbdmx: { port: 'COM7', protocol: 'enttec_pro', enabled: true },
+      logoDataUrl: tinyPngDataUrl,
     };
     const rImp = await fetch(base + '/api/project/import', {
       method: 'POST',
@@ -1307,18 +1317,30 @@ try {
       body: JSON.stringify(importPayload),
     });
     assert.equal(rImp.status, 200);
+    const impJson = await rImp.json();
+    assert.ok(impJson.config.logoUrl && impJson.config.logoUrl.startsWith('/data/dj-logo.png'), 'Imported DJ logo must be restored to /data/dj-logo.png');
+
+    // Restored DJ logo must be directly servable
+    const rLogo = await fetch(base + impJson.config.logoUrl);
+    assert.equal(rLogo.status, 200);
 
     const rExp = await fetch(base + '/api/project/export');
     assert.equal(rExp.status, 200);
     const exp = await rExp.json();
     assert.equal(exp.format, 'taktlux-project');
+    assert.equal(exp.version, 3);
     assert.equal(exp.show.preset, 'club');
     assert.equal(exp.rigFixtures.length, 1);
     assert.equal(exp.rigFixtures[0].id, 'imp_1');
+    assert.ok(Array.isArray(exp.savedRigs?.MyClubRig) && exp.savedRigs.MyClubRig.length === 1);
     assert.equal(exp.liveCues.length, 1);
     assert.equal(exp.liveCues[0].name, 'Test Cue 1');
     assert.equal(exp.deskScenes.length, 1);
     assert.equal(exp.deskScenes[0].name, 'Test Scene');
+    assert.ok(exp.effects.some(e => e.id === 'fx_custom_imp'));
+    assert.equal(exp.usbdmx.protocol, 'enttec_pro');
+    assert.equal(exp.usbdmx.enabled, false, 'Imported/exported USB-DMX starts disconnected until plugged in');
+    assert.equal(exp.logoDataUrl, tinyPngDataUrl, 'Exported bundle must embed full DJ logo data URL');
   });
 
   await test('WebSocket dashboard -> visual frame relay + mock OS2L TCP beat work', async () => {
