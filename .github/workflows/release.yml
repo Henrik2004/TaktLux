@@ -19,19 +19,27 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript type check
+        run: npm run typecheck
 
       - name: Run automated verification suite
-        run: node tests/verify.mjs
+        run: npm test
 
       - name: Package clean release archives (.zip & .tar.gz)
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           STAGE="TaktLux-${TAG_NAME}"
-          mkdir -p "dist/${STAGE}/data"
-          cp -r public fixtures tests "dist/${STAGE}/"
-          cp server.js dmx-bridge.py package.json start.bat start.sh README.md CHANGELOG.md CONTRIBUTING.md LICENSE "dist/${STAGE}/"
+          mkdir -p "dist/${STAGE}/data" "dist/${STAGE}/docs"
+          cp -r src public fixtures tests "dist/${STAGE}/"
+          cp -r docs/img "dist/${STAGE}/docs/"
+          cp server.js dmx-bridge.py package.json package-lock.json tsconfig.json start.bat start.sh README.md CHANGELOG.md CONTRIBUTING.md LICENSE "dist/${STAGE}/"
           cp data/config.example.json "dist/${STAGE}/data/"
           chmod +x "dist/${STAGE}/start.sh"
           (cd dist && zip -r "${STAGE}.zip" "${STAGE}" && tar -czf "${STAGE}.tar.gz" "${STAGE}")

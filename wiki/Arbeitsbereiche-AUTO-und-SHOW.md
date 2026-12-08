@@ -19,7 +19,7 @@ Nach dem Start befindet sich TAKTLUX im **STANDBY** — alle 512 DMX-Kanäle ble
 - **Live Performance Pads:** Sofortzugriff auf `DROP IMPACT`, `STROBE (Hold)`, `BLINDER (Hold)`, `NEXT LOOK`, `NEUER SONG`, `FREEZE` und `BLACKOUT`.
 - **Live Cues (Favoriten):** 6 frei belegbare Favoriten-Slots (`1`–`6`) für schnelle Look-/Farbwechsel. Über **Speichern** lässt sich der aktuelle Look in einen Slot sichern.
 - **Live Farben (1–3 Farben):** Wahl zwischen `Auto` (neue tiefe Bühnen-Farbpalette pro Song ohne Weiß-Auswaschung) oder festen 1–3 Live-Farben sowie Schnell-Paletten.
-- **Bewegung & Visuals:** Regler für *Master Intensität*, *Strobo-Stärke*, *Beamer / LED-Wand Muster*, *MH Bewegung* (8 3D-Choreografien), *MH Tempo* und *MH Radius / Umfang*.
+- **Bewegung, Farb-Effekte & Visuals:** Regler für *Master Intensität*, *Strobo-Stärke*, *Beamer / LED-Wand Muster*, *MH Bewegung* (8 3D-Choreografien), *MH Tempo*, *MH Radius / Umfang* sowie **Farb-Effekt** (11 beat-synchrone Lauflicht-/Farbwechsel-Muster + Automatik), **Farb-Verteilung** (Wash & PAR gemischt, inkl. LED-Bars, inkl. Moving Heads oder getrennt pro Gruppe), **Max. Farben** (`2`, `3`, `4` oder `Unbegrenzt`) und **Effekt-Tempo**.
 
 ### Verhalten bei Stille / Musikpause (`Bei Stille / Pause`)
 Wenn im Live-Audio-Modus Pause zwischen Songs herrscht, verhindert TAKTLUX ungewollte Dunkelheit über vier Modi:

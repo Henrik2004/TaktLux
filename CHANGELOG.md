@@ -2,7 +2,12 @@
 
 All notable changes to **TaktLux** are documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-08
+
+### Added & Improved
+- **Generic AUTO Color FX & Chase Engine:** Added 11 beat-synced color-change and running-light patterns (`Lauflicht`, `Ping-Pong`, `Mitte ↔ Außen`, `Farb-Lauflicht`, `Wechsel-Takt`, `Farbwelle`, `Regenbogen-Welle`, `Zufalls-Funkeln`, `Links / Rechts`, `Beat-Farbwechsel`, `Statisch`) plus phase-aware Auto selection, configurable **Color Spread** (`Wash & PAR mixed`, `Wash, PAR & LED-Bars`, `All Color Fixtures incl. Moving Heads`, `Separate per group`), configurable **Max Colors** (`2 / 3 / 4 / Unlimited`, default `3` to keep looks cohesive and non-muddy), **Color FX Speed** (`25–200%`), and 1:1 multi-segment DMX + stage preview rendering for multi-spot bars and LED bars.
+- **Complete Portable Show Backup (`v3` `.taktlux.json`):** Project export/import now embeds uploaded DJ logos (`logoDataUrl`) and USB-DMX protocol settings alongside rigs, saved rigs, custom fixture profiles, live cues, SHOW desk scenes, custom effects, and network/MIDI configs (while keeping local Wi-Fi PIN/token secrets private).
+- **Repo-Managed GitHub Wiki & README Screenshots:** Added `wiki/` documentation, `.github/workflows/wiki.yml`, and embedded UI screenshots in `README.md`.
 
 ### Security & Stability
 - **Crash Fixes:** Rejected non-object WebSocket payloads (`null`, primitives, arrays) in `WsHub`, wrapped the HTTP router in a top-level `try/catch`, and handled malformed `DELETE /api/fixtures/%E0%A4%A` encodings with HTTP `400`.
@@ -17,7 +22,6 @@ All notable changes to **TaktLux** are documented in this file.
 - **Local SQLite Database (`node:sqlite`, WAL Mode):** Replaced flat JSON writes with relational tables (`cues`, `scenes`, `effects`, `rigs`, `fixture_profiles`, `kv_settings`) in `data/taktlux.db`, automatic migration from `config.json`, and `/api/cues`, `/api/scenes`, `/api/effects` endpoints.
 - **True Multi-Universe DMX512 Output (`0–15`):** Upgraded `DmxUniverseEngine` (`computeUniverses`) and `DmxOutputManager` to transmit independent Art-Net and sACN universes concurrently.
 - **DOM-Free ShowEngine & Headless Node Engine Host:** Extracted browser audio capture into `BrowserAudioCapture`, added `feedExternalAudio()`, and added `ServerEngineHost` (`/api/engine/status`, `/api/engine/command`) to drive shows, multi-universe DMX, OS2L, and `/visual` streams directly from Node.js.
-- **Repo-Managed GitHub Wiki:** Added `wiki/` documentation and `.github/workflows/wiki.yml`.
 
 ## [1.2.0] - 2026-12-06
 
