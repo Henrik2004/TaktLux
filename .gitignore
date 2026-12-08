@@ -4,6 +4,8 @@
 Thumbs.db
 __pycache__/
 *.pyc
+.venv/
+venv/
 node_modules/
 
 # Keep private user configs & uploaded DJ logos out of Git

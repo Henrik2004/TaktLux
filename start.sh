@@ -3,14 +3,33 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-if ! command -v node >/dev/null 2>&1; then
-  echo "Fehler: Node.js (>= 22.18) wurde nicht gefunden. Bitte unter https://nodejs.org/ installieren."
-  exit 1
+for p in /opt/homebrew/bin /usr/local/bin /opt/homebrew/opt/node@22/bin /usr/local/opt/node@22/bin; do
+  if [ -d "$p" ] && [[ ":$PATH:" != *":$p:"* ]]; then
+    export PATH="$p:$PATH"
+  fi
+done
+
+if ! command -v node >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1 || true
 fi
 
-if [ ! -d "node_modules/ws" ]; then
-  echo "Installiere Abhaengigkeiten (einmalig)..."
-  npm install --omit=dev
+NEED_SETUP=0
+if ! command -v node >/dev/null 2>&1; then
+  NEED_SETUP=1
+elif ! node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)" >/dev/null 2>&1; then
+  NEED_SETUP=1
+elif [ ! -d "node_modules/ws" ]; then
+  NEED_SETUP=1
+fi
+
+if [ "$NEED_SETUP" -eq 1 ]; then
+  bash ./setup.sh
+  for p in /opt/homebrew/bin /usr/local/bin /opt/homebrew/opt/node@22/bin /usr/local/opt/node@22/bin; do
+    if [ -d "$p" ] && [[ ":$PATH:" != *":$p:"* ]]; then
+      export PATH="$p:$PATH"
+    fi
+  done
 fi
 
 PORT="${PORT:-8765}"

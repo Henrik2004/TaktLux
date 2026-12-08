@@ -22,6 +22,10 @@ IS_WINDOWS = sys.platform == "win32"
 if IS_WINDOWS:
     import ctypes
     from ctypes import wintypes
+    try:
+        import winreg
+    except Exception:
+        winreg = None
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -168,19 +172,61 @@ def emit(obj):
     sys.stdout.flush()
 
 
-def list_serial_ports():
-    if IS_WINDOWS:
-        buf_size = 65536
+def _list_windows_registry_ports():
+    if winreg is None:
+        return []
+    found = []
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM"
+        ) as key:
+            idx = 0
+            while True:
+                try:
+                    _, val, _ = winreg.EnumValue(key, idx)
+                    idx += 1
+                except OSError:
+                    break
+                if isinstance(val, str):
+                    name = val.strip().upper()
+                    if name.startswith("COM") and name[3:].isdigit():
+                        found.append(name)
+    except Exception:
+        pass
+    return found
+
+
+def _list_windows_dos_ports():
+    ERROR_INSUFFICIENT_BUFFER = 122
+    for buf_size in (65536, 262144, 1048576):
         buf = ctypes.create_unicode_buffer(buf_size)
         length = kernel32.QueryDosDeviceW(None, buf, buf_size)
         if length == 0:
+            if ctypes.get_last_error() == ERROR_INSUFFICIENT_BUFFER:
+                continue
             return []
         raw = buf[:length]
-        ports = []
+        found = []
         for name in raw.split("\0"):
-            if name.upper().startswith("COM") and name[3:].isdigit():
-                ports.append(name.upper())
-        ports.sort(key=lambda p: int(p[3:]))
+            up = name.upper()
+            if up.startswith("COM") and up[3:].isdigit():
+                found.append(up)
+        return found
+    return []
+
+
+def list_serial_ports():
+    if IS_WINDOWS:
+        com_ports = set(_list_windows_registry_ports())
+        com_ports.update(_list_windows_dos_ports())
+        ports = sorted(com_ports, key=lambda p: int(p[3:]))
+        if not ports and ftd2xx is not None:
+            try:
+                num_devs = ctypes.c_ulong(0)
+                if ftd2xx.FT_CreateDeviceInfoList(ctypes.byref(num_devs)) == 0 and num_devs.value > 0:
+                    ports = [f"FTDI:{idx}" for idx in range(num_devs.value)]
+            except Exception:
+                pass
         return ports
 
     found = set()
@@ -278,19 +324,25 @@ class DMXBridge:
 
             target_port = str(port).strip().upper()
             chosen_handle = None
-            for idx in range(num_devs.value):
+            if target_port.startswith("FTDI:") and target_port[5:].isdigit():
+                idx = int(target_port[5:])
                 h = ctypes.c_void_p()
-                if ftd2xx.FT_Open(idx, ctypes.byref(h)) != 0:
-                    continue
-                com_num = ctypes.c_long(-1)
-                rc_com = ftd2xx.FT_GetComPortNumber(h, ctypes.byref(com_num))
-                if rc_com == 0 and com_num.value > 0 and f"COM{com_num.value}" == target_port:
+                if 0 <= idx < num_devs.value and ftd2xx.FT_Open(idx, ctypes.byref(h)) == 0:
                     chosen_handle = h
-                    break
-                if num_devs.value == 1 and (rc_com != 0 or com_num.value <= 0):
-                    chosen_handle = h
-                    break
-                ftd2xx.FT_Close(h)
+            else:
+                for idx in range(num_devs.value):
+                    h = ctypes.c_void_p()
+                    if ftd2xx.FT_Open(idx, ctypes.byref(h)) != 0:
+                        continue
+                    com_num = ctypes.c_long(-1)
+                    rc_com = ftd2xx.FT_GetComPortNumber(h, ctypes.byref(com_num))
+                    if rc_com == 0 and com_num.value > 0 and f"COM{com_num.value}" == target_port:
+                        chosen_handle = h
+                        break
+                    if num_devs.value == 1 and (rc_com != 0 or com_num.value <= 0):
+                        chosen_handle = h
+                        break
+                    ftd2xx.FT_Close(h)
 
             if chosen_handle is None:
                 return False, f"{target_port} ist kein FTDI D2XX Gerät"

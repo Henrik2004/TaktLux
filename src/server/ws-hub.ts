@@ -367,18 +367,18 @@ export class WsHub {
           }
           if (msg.usbdmx && typeof msg.usbdmx === 'object') {
             cfg.usbdmx = { ...cfg.usbdmx, ...msg.usbdmx };
-            if (cfg.usbdmx.enabled && cfg.usbdmx.port) {
-              this.ctx.dmxOutput.sendDmxBridgeCmd({ cmd: 'open', port: cfg.usbdmx.port, protocol: cfg.usbdmx.protocol });
-            } else {
-              this.ctx.dmxOutput.sendDmxBridgeCmd({ cmd: 'close' });
-            }
+            this.ctx.dmxOutput.configureUsbDmx(
+              Boolean(cfg.usbdmx.enabled),
+              String(cfg.usbdmx.port || ''),
+              String(cfg.usbdmx.protocol || 'open_dmx'),
+            );
           }
           this.ctx.saveConfig();
           this.broadcastStatus();
           break;
 
         case 'scan_ports':
-          this.ctx.dmxOutput.sendDmxBridgeCmd({ cmd: 'ports' });
+          this.ctx.dmxOutput.scanUsbDmxPorts();
           break;
 
         case 'save_config':

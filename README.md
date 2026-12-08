@@ -54,24 +54,14 @@ Audio-reaktive Lichtshow- und Visual-Software für beliebige DJ-Setups (**Rekord
 
 ## Schnellstart
 
-1. **Voraussetzungen:** [Node.js](https://nodejs.org/) (`>= 22.18` LTS), optional Python 3 für die USB-DMX-Bridge (auf Windows ohne `pip`-Pakete; auf macOS/Linux optional `pip install pyserial`).
-2. **Abhängigkeiten installieren (einmalig — `start.bat` / `start.sh` erledigen das automatisch):**
-   ```bash
-   npm install
-   ```
-3. **Starten:**
-   - **Windows:** Doppelklick auf **`start.bat`**
-   - **macOS / Linux:** `./start.sh`
-   - **Oder direkt im Terminal:**
-     ```bash
-     npm start
-     # oder
-     node server.js
-     ```
-4. Der Browser öffnet das **Live-Dashboard** auf `http://localhost:8765`.
-5. **Handy / Tablet im selben WLAN:** Klicke oben auf **„Handy / WLAN“** und scanne den QR-Code (meldet automatisch per Token an) oder gib die angezeigte **6-stellige WLAN-PIN** ein.
-6. **Vollbild-Visual für Beamer / LED-Wand:** Öffne `http://localhost:8765/backdrop` (oder `/wall`) und ziehe das Fenster auf den zweiten Monitor / Beamer (Doppelklick oder `F` = randloses Vollbild).
-7. **Virtuelle Bühne (Stream / OBS):** Öffne `http://localhost:8765/visual` oder binde `/backdrop` bzw. `/visual` direkt als **OBS Browser-Quelle** (1920×1080) ein.
+1. **Ein-Klick-Start (empfohlen):**
+   - **Windows:** Doppelklick auf **`start.bat`** (prüft & installiert fehlendes Node.js LTS, Python 3 für USB-DMX und `npm`-Pakete bei Bedarf automatisch über `setup.bat`).
+   - **macOS / Linux:** `./start.sh` (richtet Node.js, Python 3 + `pyserial` in `.venv` und `npm`-Pakete bei Bedarf automatisch über `./setup.sh` ein).
+2. **Nur vorbereiten ohne Start (optional):** `setup.bat` (Windows) bzw. `./setup.sh` (macOS / Linux) — oder manuell `npm install && npm start` (Node.js `>= 22.18`).
+3. Der Browser öffnet das **Live-Dashboard** auf `http://localhost:8765`.
+4. **Handy / Tablet im selben WLAN:** Klicke oben auf **„Handy / WLAN“** und scanne den QR-Code (meldet automatisch per Token an) oder gib die angezeigte **6-stellige WLAN-PIN** ein.
+5. **Vollbild-Visual für Beamer / LED-Wand:** Öffne `http://localhost:8765/backdrop` (oder `/wall`) und ziehe das Fenster auf den zweiten Monitor / Beamer (Doppelklick oder `F` = randloses Vollbild).
+6. **Virtuelle Bühne (Stream / OBS):** Öffne `http://localhost:8765/visual` oder binde `/backdrop` bzw. `/visual` direkt als **OBS Browser-Quelle** (1920×1080) ein.
 
 ---
 

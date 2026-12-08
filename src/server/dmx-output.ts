@@ -15,6 +15,7 @@ import net from 'node:net';
 import path from 'node:path';
 import type { AppConfig } from '../types/models.ts';
 import { ROOT_DIR } from './config.ts';
+import { resolvePythonCommand } from './python-runtime.ts';
 
 const SACN_CID = crypto.randomBytes(16);
 const SACN_SOURCE_NAME = Buffer.alloc(64);
@@ -91,6 +92,7 @@ export class DmxOutputManager {
   };
 
   // USB-DMX Python Bridge
+  private _shuttingDown = false;
   usbDmxState: {
     available: boolean;
     connected: boolean;
@@ -296,15 +298,42 @@ export class DmxOutputManager {
 
   // ---- Python USB-DMX Bridge ----
   startDmxBridge(): void {
+    if (this.usbDmxState.proc && this.usbDmxState.proc.stdin?.writable) return;
+
     const scriptPath = path.join(ROOT_DIR, 'dmx-bridge.py');
     if (!fs.existsSync(scriptPath)) {
+      this.usbDmxState.available = false;
       this.usbDmxState.message = 'dmx-bridge.py nicht gefunden';
+      this.onStatusChanged();
       return;
     }
-    const pyBin = process.platform === 'win32' ? 'python' : 'python3';
-    const py = spawn(pyBin, [scriptPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    const pyRuntime = resolvePythonCommand(ROOT_DIR);
+    if (!pyRuntime) {
+      this.usbDmxState.available = false;
+      this.usbDmxState.connected = false;
+      this.usbDmxState.ports = [];
+      this.usbDmxState.message = process.platform === 'win32'
+        ? 'Python 3 nicht gefunden — bitte setup.bat ausführen oder Python 3 installieren'
+        : 'Python 3 nicht gefunden — bitte setup.sh ausführen oder Python 3 installieren';
+      this.onStatusChanged();
+      return;
+    }
+
+    const py = spawn(pyRuntime.command, [...pyRuntime.prefixArgs, scriptPath], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     this.usbDmxState.proc = py;
     let lineBuf = '';
+    let stderrBuf = '';
+    let receivedReady = false;
+
+    py.stderr?.on('data', (chunk: Buffer) => {
+      if (stderrBuf.length < 1024) {
+        stderrBuf += chunk.toString('utf8');
+      }
+    });
 
     py.stdout?.on('data', (chunk: Buffer) => {
       lineBuf += chunk.toString('utf8');
@@ -316,6 +345,7 @@ export class DmxOutputManager {
         try {
           const msg = JSON.parse(line);
           if (msg.evt === 'ready') {
+            receivedReady = true;
             this.usbDmxState.available = true;
             this.usbDmxState.ports = msg.ports || [];
             this.usbDmxState.message = this.usbDmxState.ports.length
@@ -328,6 +358,11 @@ export class DmxOutputManager {
             this.onStatusChanged();
           } else if (msg.evt === 'ports') {
             this.usbDmxState.ports = msg.ports || [];
+            if (!this.usbDmxState.connected) {
+              this.usbDmxState.message = this.usbDmxState.ports.length
+                ? `Bereit (${this.usbDmxState.ports.join(', ')})`
+                : 'Bereit (kein COM-Port angeschlossen)';
+            }
             this.onStatusChanged();
           } else if (msg.evt === 'status') {
             this.usbDmxState.connected = Boolean(msg.connected);
@@ -345,15 +380,48 @@ export class DmxOutputManager {
     });
 
     py.on('error', (err) => {
+      if (this.usbDmxState.proc === py) this.usbDmxState.proc = null;
       this.usbDmxState.available = false;
+      this.usbDmxState.connected = false;
       this.usbDmxState.message = `Python nicht verfügbar (${err.message})`;
       this.onStatusChanged();
     });
 
-    py.on('exit', () => {
+    py.on('exit', (code, signal) => {
+      if (this.usbDmxState.proc === py) this.usbDmxState.proc = null;
       this.usbDmxState.connected = false;
-      this.usbDmxState.proc = null;
+      if (!this._shuttingDown) {
+        if (!receivedReady) {
+          this.usbDmxState.available = false;
+          const detail = stderrBuf.trim().split(/\r?\n/).pop() || `Exit ${code ?? signal ?? 'unbekannt'}`;
+          this.usbDmxState.message = `USB-DMX Bridge nicht gestartet (${detail})`;
+        } else if (code !== 0 && code !== null) {
+          this.usbDmxState.available = false;
+          this.usbDmxState.message = `USB-DMX Bridge beendet (Exit ${code})`;
+        }
+        this.onStatusChanged();
+      }
     });
+  }
+
+  scanUsbDmxPorts(): void {
+    if (!this.usbDmxState.proc || !this.usbDmxState.proc.stdin?.writable) {
+      this.startDmxBridge();
+      return;
+    }
+    this.sendDmxBridgeCmd({ cmd: 'ports' });
+  }
+
+  configureUsbDmx(enabled: boolean, port: string, protocol: string): void {
+    if (enabled && port) {
+      if (!this.usbDmxState.proc || !this.usbDmxState.proc.stdin?.writable) {
+        this.startDmxBridge();
+        return;
+      }
+      this.sendDmxBridgeCmd({ cmd: 'open', port, protocol });
+    } else {
+      this.sendDmxBridgeCmd({ cmd: 'close' });
+    }
   }
 
   sendDmxBridgeCmd(obj: Record<string, unknown>): void {
@@ -364,6 +432,7 @@ export class DmxOutputManager {
   }
 
   shutdown(): void {
+    this._shuttingDown = true;
     this.sendDmxBridgeCmd({ cmd: 'quit' });
     this.disconnectOs2l();
     try { this.artnetSocket.close(); } catch (_) {}

@@ -90,10 +90,31 @@ await test('Node.js syntax check on server.js and all public/js/*.js + public/js
   }
 });
 
+const pyRuntimeMod = await import(pathToFileURL(path.join(ROOT, 'src', 'server', 'python-runtime.ts')).href);
+const resolvedPython = pyRuntimeMod.resolvePythonCommand(ROOT);
+
+await test('Cross-platform Python runtime resolver finds Python 3 & avoids WindowsApps stub priority', () => {
+  const winCands = pyRuntimeMod.getPythonCandidates(ROOT, 'win32', {
+    PATH: 'C:\\Users\\demo\\AppData\\Local\\Microsoft\\WindowsApps',
+    LOCALAPPDATA: 'C:\\Users\\demo\\AppData\\Local',
+    ProgramFiles: 'C:\\Program Files',
+  });
+  const pyIdx = winCands.findIndex((c) => c.command === 'py' && c.prefixArgs[0] === '-3');
+  const barePythonIdx = winCands.findIndex((c) => c.command === 'python');
+  assert.ok(pyIdx >= 0 && barePythonIdx > pyIdx, 'py -3 must be tried before bare python (WindowsApps stub)');
+  assert.ok(resolvedPython && resolvedPython.executable, 'Expected a working Python 3 runtime on this machine');
+  assert.ok(fs.existsSync(path.join(ROOT, 'setup.bat')), 'setup.bat missing');
+  assert.ok(fs.existsSync(path.join(ROOT, 'setup.sh')), 'setup.sh missing');
+});
+
 await test('Python AST syntax check on dmx-bridge.py', () => {
+  assert.ok(resolvedPython, 'Python 3 runtime required for AST check');
   const bridgePath = path.join(ROOT, 'dmx-bridge.py').replace(/\\/g, '\\\\');
-  const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
-  execFileSync(pyCmd, ['-B', '-c', `import ast; ast.parse(open(r"${bridgePath}", encoding="utf-8").read())`], { stdio: 'pipe' });
+  execFileSync(
+    resolvedPython.command,
+    [...resolvedPython.prefixArgs, '-B', '-c', `import ast; ast.parse(open(r"${bridgePath}", encoding="utf-8").read())`],
+    { stdio: 'pipe' },
+  );
 });
 
 // Import ES Modules directly in Node
@@ -175,8 +196,12 @@ await test('i18n DE and EN dictionaries have identical keys and interpolate vari
 });
 
 await test('Cross-platform dmx-bridge.py emits ready + ports JSON and quits cleanly', async () => {
-  const pyCmd = process.platform === 'win32' ? 'python' : 'python3';
-  const proc = spawn(pyCmd, [path.join(ROOT, 'dmx-bridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] });
+  assert.ok(resolvedPython, 'Python 3 runtime required for dmx-bridge.py test');
+  const proc = spawn(
+    resolvedPython.command,
+    [...resolvedPython.prefixArgs, path.join(ROOT, 'dmx-bridge.py')],
+    { stdio: ['pipe', 'pipe', 'pipe'] },
+  );
   const lines = [];
   let buf = '';
   const waitForLines = (count, timeoutMs = 4000) => new Promise((resolve, reject) => {
