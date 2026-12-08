@@ -375,7 +375,7 @@ export class DmxUniverseEngine {
 
         // Direct per-channel raw DMX override from Show Desk (disabled on Blackout/Standby)
         if (!isLoc && (frame.black || 0) <= 0.8 && st?.rawOverrides && Number.isFinite(st.rawOverrides[chIdx])) {
-          this.universe[dmxIdx] = clampByte(st.rawOverrides[chIdx]);
+          uBuf[dmxIdx] = clampByte(st.rawOverrides[chIdx]);
           continue;
         }
 
@@ -601,8 +601,14 @@ export class DmxUniverseEngine {
                   sCol = (pRank % 2 === 0) ? cA : cB;
                 }
                 pulse = 1.0;
+              } else if (Array.isArray(st?.segments) && st.segments.length > 0) {
+                // 1:1 per-segment color & relative intensity from ShowEngine Color FX
+                const segSt = st.segments[seg % st.segments.length];
+                sCol = segSt?.col || col;
+                const baseInten = Math.max(0.001, Number(st.inten) || 0);
+                pulse = clamp((Number(segSt?.inten) || 0) / baseInten, 0, 1);
               } else {
-                // True mirror symmetry for 4-segment bars (KLS): [A, B, B, A]
+                // Fallback mirror symmetry for 4-segment bars: [A, B, B, A]
                 const pRank = seg < 4 ? Math.min(seg, 3 - seg) : (seg % 2);
                 sCol = (pRank % 2 === 0) ? cA : cB;
                 pulse = (frame.dropT ?? 99) < 6 || frame.ambientIdle

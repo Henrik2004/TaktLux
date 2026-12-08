@@ -37,9 +37,9 @@ export const CHANNEL_ROLES = [
   { id: 'control',       label: 'Steuerung / Lamp / Reset' },
   { id: 'halogen_dim',   label: 'Halogen Blinder (Pre-Heat + Cap)' },
   { id: 'halogen_dim_2', label: 'Halogen Blinder Ch 2 (R / Pre-Heat)' },
-  { id: 'seg_r',         label: 'Segment Rot (KLS / Bar / Ring)' },
-  { id: 'seg_g',         label: 'Segment Grün (KLS / Bar / Ring)' },
-  { id: 'seg_b',         label: 'Segment Blau (KLS / Bar / Ring)' },
+  { id: 'seg_r',         label: 'Segment Rot (Multi-Spot / Bar / Ring)' },
+  { id: 'seg_g',         label: 'Segment Grün (Multi-Spot / Bar / Ring)' },
+  { id: 'seg_b',         label: 'Segment Blau (Multi-Spot / Bar / Ring)' },
   { id: 'seg_w',         label: 'Segment Weiß (Ring / Bar)' },
   { id: 'laser_mode',    label: 'Laser Mode / Enable' },
   { id: 'laser_pattern', label: 'Laser Pattern' },
@@ -111,6 +111,21 @@ export function normalizeFixtureInstance(raw, idx = 0, profileMap = {}) {
     ? [Math.max(0, Math.min(100, Number(raw.tiltRange[0]) || 0)), Math.max(0, Math.min(100, Number(raw.tiltRange[1]) ?? 100))]
     : [0, 100];
 
+  const prof = profileMap[profileId];
+  let segmentCount = 1;
+  if (Array.isArray(prof?.channels)) {
+    let maxSeg = -1;
+    let hasPanTilt = false;
+    for (const ch of prof.channels) {
+      if (ch.role === 'pan' || ch.role === 'tilt') hasPanTilt = true;
+      if (ch.role === 'seg_r' || ch.role === 'seg_g' || ch.role === 'seg_b' || ch.role === 'seg_w') {
+        const s = Math.max(0, Math.min(7, Number(ch.segment) || 0));
+        if (s > maxSeg) maxSeg = s;
+      }
+    }
+    if (!hasPanTilt && maxSeg >= 1) segmentCount = maxSeg + 1;
+  }
+
   return {
     id: raw?.id || `fx_${idx + 1}_${Math.floor(Math.random() * 10000)}`,
     name: raw?.name || `Fixture ${idx + 1}`,
@@ -119,6 +134,7 @@ export function normalizeFixtureInstance(raw, idx = 0, profileMap = {}) {
     y: Math.max(0.03, Math.min(0.92, Number(raw?.y ?? 0.5))),
     a: ((Number(raw?.a ?? 90) % 360) + 360) % 360,
     profileId,
+    segmentCount,
     dmxEnabled: raw?.dmxEnabled !== undefined ? Boolean(raw.dmxEnabled) : false,
     universe: Math.max(0, Math.min(15, Number(raw?.universe) || 0)),
     addr: Math.max(1, Math.min(512, Number(raw?.addr) || 1)),

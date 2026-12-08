@@ -198,6 +198,23 @@
             <output id="outMoveSize">60%</output>
           </label>
           <label class="row-inline" style="font-size:13px">
+            <span style="color:var(--text-dim);min-width:132px" data-i18n="live.color_fx_label">Farb-Effekt:</span>
+            <select id="colorFxSelect" style="flex:1" aria-label="Farbwechsel- oder Lauflicht-Effekt"></select>
+          </label>
+          <label class="row-inline" style="font-size:13px">
+            <span style="color:var(--text-dim);min-width:132px" data-i18n="live.color_fx_mix_label">Farb-Verteilung:</span>
+            <select id="colorFxMixSelect" style="flex:1" aria-label="Lampengruppen gemischt oder getrennt im Lauflicht steuern"></select>
+          </label>
+          <label class="row-inline" style="font-size:13px">
+            <span style="color:var(--text-dim);min-width:132px" data-i18n="live.color_fx_max_label">Max. Farben:</span>
+            <select id="colorFxMaxColorsSelect" style="flex:1" aria-label="Maximale Anzahl gleichzeitiger Farben"></select>
+          </label>
+          <label class="slider-row">
+            <span data-i18n="live.color_fx_speed">Effekt-Tempo</span>
+            <input type="range" id="slColorFxSpeed" min="25" max="200" value="100">
+            <output id="outColorFxSpeed">100%</output>
+          </label>
+          <label class="row-inline" style="font-size:13px">
             <span style="color:var(--text-dim);min-width:132px" data-i18n="live.idle_mode_label">Bei Stille / Pause:</span>
             <select id="idleModeSelect" style="flex:1" aria-label="Verhalten bei Stille oder Musikpause"></select>
           </label>
@@ -483,7 +500,7 @@
             <span class="badge-mono" id="explorerCount">0</span>
           </div>
 
-          <input type="search" id="explorerSearch" class="explorer-search" data-i18n-placeholder="ed.search_ph" placeholder="Suchen (z. B. Moving Head, PAR, KLS, 8ch)..." aria-label="Fixture-Bibliothek durchsuchen">
+          <input type="search" id="explorerSearch" class="explorer-search" data-i18n-placeholder="ed.search_ph" placeholder="Suchen (z. B. Moving Head, PAR, Bar, 8ch)..." aria-label="Fixture-Bibliothek durchsuchen">
 
           <div class="explorer-cats" id="explorerCats" role="group" aria-label="Kategorie filtern">
             <button type="button" class="cat-chip active" data-cat="all" data-i18n="ed.cat_all">Alle</button>
@@ -909,7 +926,7 @@
           <div class="row-inline" style="margin-bottom:12px">
             <select id="rigPresetSelect" style="flex:1" aria-label="Bühnen-Preset">
               <option value="festival">Festival-Mainstage (Voll-Rig)</option>
-              <option value="mobile_dj">Mobile DJ-Rig (4× Wash MH + KLS + Blinder)</option>
+              <option value="mobile_dj">Mobile DJ-Rig (4× Wash MH + 4er-Bar + Blinder)</option>
               <option value="live_stage">Live-Bühne / Show-Rig (4× Beam, 2× Spot, 2× Wash, 4× Dimmer)</option>
               <option value="club">Club-Setup</option>
               <option value="warehouse">Warehouse Techno (LED-Bars &amp; Strobos)</option>
@@ -1154,7 +1171,7 @@
         <div class="row-inline">
           <select id="bldCategory" aria-label="Kategorie">
             <option value="head">Moving Head / Laser</option>
-            <option value="wash">Wash / LED PAR / KLS</option>
+            <option value="wash">Wash / LED PAR / Spot-Bar</option>
             <option value="bars">LED-Bar / Matrix</option>
             <option value="strobe">Strobo / Blinder / Nebel</option>
           </select>

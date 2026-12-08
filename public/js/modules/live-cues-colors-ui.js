@@ -17,6 +17,8 @@ export const DEFAULT_LIVE_CUES = [
     movePattern: 5,
     moveSpeed: 0.35,
     moveSize: 0.40,
+    colorFx: 5,
+    colorFxSpeed: 0.55,
     backdropPattern: -1,
   },
   {
@@ -29,6 +31,8 @@ export const DEFAULT_LIVE_CUES = [
     movePattern: 0,
     moveSpeed: 0.85,
     moveSize: 0.75,
+    colorFx: -1,
+    colorFxSpeed: 1.25,
     backdropPattern: -1,
   },
   {
@@ -41,6 +45,8 @@ export const DEFAULT_LIVE_CUES = [
     movePattern: 3,
     moveSpeed: 0.95,
     moveSize: 0.70,
+    colorFx: 0,
+    colorFxSpeed: 1.35,
     backdropPattern: -1,
   },
   {
@@ -53,6 +59,8 @@ export const DEFAULT_LIVE_CUES = [
     movePattern: 1,
     moveSpeed: 0.55,
     moveSize: 0.60,
+    colorFx: 1,
+    colorFxSpeed: 0.90,
     backdropPattern: -1,
   },
   {
@@ -65,6 +73,8 @@ export const DEFAULT_LIVE_CUES = [
     movePattern: 2,
     moveSpeed: 0.30,
     moveSize: 0.45,
+    colorFx: 5,
+    colorFxSpeed: 0.45,
     backdropPattern: -1,
   },
   {
@@ -77,6 +87,8 @@ export const DEFAULT_LIVE_CUES = [
     movePattern: -1,
     moveSpeed: 0.60,
     moveSize: 0.60,
+    colorFx: -1,
+    colorFxSpeed: 1.0,
     backdropPattern: -1,
   },
 ];
@@ -142,6 +154,10 @@ export function initLiveCuesAndColorsUI({
       movePattern: cue.movePattern ?? -1,
       moveSpeed: cue.moveSpeed ?? 0.6,
       moveSize: cue.moveSize ?? 0.6,
+      colorFx: cue.colorFx ?? -1,
+      colorFxSpeed: cue.colorFxSpeed ?? 1.0,
+      ...(cue.colorFxMix ? { colorFxMix: cue.colorFxMix } : {}),
+      ...(Number.isFinite(cue.colorFxMaxColors) ? { colorFxMaxColors: cue.colorFxMaxColors } : {}),
       backdropPattern: cue.backdropPattern ?? -1,
     };
     Object.assign(engine.settings, patch);
@@ -170,6 +186,10 @@ export function initLiveCuesAndColorsUI({
       movePattern: engine.settings.movePattern ?? -1,
       moveSpeed: engine.settings.moveSpeed ?? 0.6,
       moveSize: engine.settings.moveSize ?? 0.6,
+      colorFx: engine.settings.colorFx ?? -1,
+      colorFxSpeed: engine.settings.colorFxSpeed ?? 1.0,
+      colorFxMix: engine.settings.colorFxMix || 'mixed',
+      colorFxMaxColors: engine.settings.colorFxMaxColors ?? 3,
       backdropPattern: engine.settings.backdropPattern ?? -1,
     };
     const appConfig = getAppConfig();

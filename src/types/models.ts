@@ -50,6 +50,10 @@ export interface ShowSettings {
   movePattern: number;
   moveSpeed: number;
   moveSize: number;
+  colorFx?: number;
+  colorFxSpeed?: number;
+  colorFxMix?: 'mixed' | 'mixed_bars' | 'all' | 'separate' | string;
+  colorFxMaxColors?: number;
   idleMode: string;
   idleColor: string;
   intensity: number;

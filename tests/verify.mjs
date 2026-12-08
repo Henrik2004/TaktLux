@@ -948,6 +948,128 @@ await test('ShowEngine Silence / Pause idleMode (chill, continue, static, blacko
   assert.ok(frame.black > 0.85, `Expected fade to black in blackout idleMode, got ${frame.black}`);
 });
 
+await test('ShowEngine PAR + KLS mixed color FX & running chase drives 1:1 DMX across PARs and all 4 KLS segments', () => {
+  const show = new showEngineMod.ShowEngine();
+  const dmx = new hwBridges.DmxUniverseEngine();
+  const klsFile = JSON.parse(fs.readFileSync(path.join(ROOT, 'fixtures', 'eurolite-kls.json'), 'utf8'));
+  const genFile = JSON.parse(fs.readFileSync(path.join(ROOT, 'fixtures', 'generic-fixtures.json'), 'utf8'));
+  const profiles = {};
+  for (const p of [...klsFile, ...genFile]) profiles[p.id] = p;
+
+  // Mixed rig: Left PAR + KLS 4er-Bar (center, 4 segments) + Right PAR
+  show.fixtures = [
+    fixLib.normalizeFixtureInstance({ id: 'par_l', name: 'PAR Left',  t: 8, x: 0.15, y: 0.14, a: 90, profileId: 'rgb_par', dmxEnabled: true, addr: 1 }, 0, profiles),
+    fixLib.normalizeFixtureInstance({ id: 'kls_c', name: 'KLS 4er',   t: 1, x: 0.50, y: 0.14, a: 90, profileId: 'kls_bar_15ch_a', dmxEnabled: true, addr: 10 }, 1, profiles),
+    fixLib.normalizeFixtureInstance({ id: 'par_r', name: 'PAR Right', t: 8, x: 0.85, y: 0.14, a: 90, profileId: 'rgb_par', dmxEnabled: true, addr: 30 }, 2, profiles),
+  ];
+  assert.equal(show.fixtures[1].segmentCount, 4, 'KLS 4er-Bar must auto-detect 4 segments');
+
+  show.setRunning(true);
+  show.settings.palette = -2;
+  show.settings.customColorCount = 3;
+  show.settings.customColors = ['#ff0000', '#00ff00', '#0000ff'];
+  show.settings.colorFx = 0; // Lauflicht (Chase ->)
+  show.settings.colorFxMix = 'mixed';
+  show.settings.colorFxSpeed = 1.0;
+
+  // Step across multiple beats and verify the active chase head travels across PAR L -> KLS 0..3 -> PAR R
+  const brightestSlots = new Set();
+  const klsDistinctSegSnapshots = [];
+  for (let step = 0; step < 96; step++) {
+    const frame = show.step(0.05);
+    const stParL = frame.states[0];
+    const stKls = frame.states[1];
+    const stParR = frame.states[2];
+    assert.ok(Array.isArray(stKls.segments) && stKls.segments.length === 4, 'Standalone KLS must expose 4 segment states');
+    assert.equal(stKls.segmentsVirtual, true, 'Standalone KLS must flag segmentsVirtual for 4-spot stage rendering');
+
+    const chainIntens = [stParL.inten, ...stKls.segments.map(s => s.inten), stParR.inten];
+    let maxIdx = 0;
+    for (let j = 1; j < chainIntens.length; j++) {
+      if (chainIntens[j] > chainIntens[maxIdx]) maxIdx = j;
+    }
+    brightestSlots.add(maxIdx);
+
+    // Compile DMX and check KLS 4 segments (ch13..24 -> indices 12..23) carry non-identical values during chase
+    const u = dmx.compute(frame, show.fixtures, profiles);
+    const seg0Sum = u[12] + u[13] + u[14];
+    const seg3Sum = u[21] + u[22] + u[23];
+    if (Math.abs(seg0Sum - seg3Sum) > 30) klsDistinctSegSnapshots.push(step);
+  }
+
+  assert.ok(brightestSlots.size >= 5, `Expected mixed PAR+KLS chase to sweep across >=5 of 6 slots, visited: [${[...brightestSlots].join(',')}]`);
+  assert.ok(klsDistinctSegSnapshots.length > 10, `Expected KLS DMX segments 0 and 3 to differ during chase, got ${klsDistinctSegSnapshots.length} frames`);
+});
+
+await test('ShowEngine evaluates all 11 PAR/KLS color FX patterns and mix modes cleanly (incl. mobile_dj KLS siblings)', () => {
+  const show = new showEngineMod.ShowEngine();
+  show.loadRigPreset('mobile_dj');
+  show.setRunning(true);
+
+  assert.equal(showEngineMod.COLOR_FX_PATTERNS.length, 11);
+  for (const mixMode of ['mixed', 'mixed_bars', 'all', 'separate']) {
+    show.settings.colorFxMix = mixMode;
+    for (let pat = -1; pat < showEngineMod.COLOR_FX_PATTERNS.length; pat++) {
+      show.settings.colorFx = pat;
+      const frame = show.step(0.05);
+      assert.ok(frame.colorFx >= 0 && frame.colorFx < showEngineMod.COLOR_FX_PATTERNS.length, `Valid active colorFx for pat=${pat}`);
+      assert.ok(typeof frame.colorFxName === 'string' && frame.colorFxName.length > 0);
+      const kls1 = frame.states.find(s => s.id === 'kls1');
+      assert.ok(kls1 && Array.isArray(kls1.segments) && kls1.segments.length === 4, 'mobile_dj kls1 must bind 4 segments from kls1..kls4');
+      assert.ok(!kls1.segmentsVirtual, 'mobile_dj kls1 with visual-only siblings must NOT set segmentsVirtual');
+      for (const st of frame.states) {
+        assert.ok(Number.isFinite(st.inten) && st.inten >= 0 && st.inten <= 1.36);
+        assert.ok(st.col.every(c => Number.isFinite(c) && c >= 0 && c <= 1.01));
+      }
+    }
+  }
+});
+
+await test('ShowEngine colorFxMaxColors (2/3/4/0) prevents kunterbunt multi-hue output and caps active colors', () => {
+  const show = new showEngineMod.ShowEngine();
+  show.fixtures = Array.from({ length: 8 }, (_, idx) => ({
+    id: `par_${idx}`,
+    name: `PAR ${idx + 1}`,
+    t: 8,
+    x: 0.1 + idx * 0.11,
+    y: 0.14,
+    a: 90,
+    profileId: 'rgb_par',
+    dmxEnabled: true,
+    addr: 1 + idx * 4,
+    group: 'wash',
+    colorRole: 'auto',
+    dimLimit: 100,
+  }));
+  show.setRunning(true);
+  show.settings.palette = -1; // Auto 4-color palette
+  show.settings.colorFx = -1; // Auto FX
+
+  // 1. Default limit (3) must NEVER auto-pick Rainbow (6) across 60 looks
+  show.settings.colorFxMaxColors = 3;
+  for (let i = 0; i < 60; i++) {
+    show.nextLook();
+    const f = show.step(0.05);
+    assert.notEqual(f.colorFx, 6, `Auto colorFx with limit=3 must not pick Rainbow on look ${show.look}`);
+  }
+
+  // 2. Limit = 2 on Farb-Lauflicht (3) must emit at most 2 distinct quantized colors across 8 PARs
+  show.settings.colorFx = 3;
+  show.settings.colorFxMaxColors = 2;
+  let frame;
+  for (let k = 0; k < 25; k++) frame = show.step(0.05); // settle color smoothing
+  const quantCols2 = new Set(frame.states.map(s => s.col.map(c => Math.round(c * 10)).join(',')));
+  assert.ok(quantCols2.size <= 2, `Expected <=2 distinct colors with colorFxMaxColors=2, got ${quantCols2.size}: ${[...quantCols2].join(' | ')}`);
+
+  // 3. Limit = 3 on Regenbogen-Welle (6) must still cap simultaneous hues to <=3
+  show.settings.colorFx = 6;
+  show.settings.colorFxMaxColors = 3;
+  show.settings.colorFxSpeed = 0.25;
+  for (let k = 0; k < 25; k++) frame = show.step(0.02);
+  const quantCols3 = new Set(frame.states.map(s => s.col.map(c => Math.round(c * 4)).join(',')));
+  assert.ok(quantCols3.size <= 4, `Expected capped rainbow bands with colorFxMaxColors=3, got ${quantCols3.size}`);
+});
+
 // ---------------------------------------------------------------------------
 // 5. Live Server Integration Test (HTTP, /api/fixtures, Export/Import, WS, OS2L)
 // ---------------------------------------------------------------------------

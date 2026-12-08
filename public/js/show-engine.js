@@ -40,6 +40,34 @@ export const MOVE_PATTERNS = [
   'Hallen-Sweep (Pan)',
 ];
 
+export const COLOR_FX_PATTERNS = [
+  'Lauflicht (Chase →)',
+  'Ping-Pong (Hin & Her)',
+  'Mitte ↔ Außen (Symmetrie)',
+  'Farb-Lauflicht (2–3 Farben)',
+  'Wechsel-Takt (Gerade / Ungerade)',
+  'Farbwelle (Smooth Wave)',
+  'Regenbogen-Welle (Rainbow)',
+  'Zufalls-Funkeln (Color Pop)',
+  'Links / Rechts Wechsel',
+  'Beat-Farbwechsel (Ripple)',
+  'Statisch (Symmetrie)',
+];
+
+export const COLOR_FX_MIX_MODES = [
+  { id: 'mixed',      label: 'Wash & PAR gemischt (1 Lauflicht)' },
+  { id: 'mixed_bars', label: 'Wash, PAR & LED-Bars gemischt' },
+  { id: 'all',        label: 'Alle Farblampen (inkl. Moving Heads)' },
+  { id: 'separate',   label: 'Getrennt pro Lampengruppe' },
+];
+
+export const COLOR_FX_MAX_COLORS = [
+  { id: 2, label: 'Max. 2 Farben (Clean / Club)' },
+  { id: 3, label: 'Max. 3 Farben (Standard)' },
+  { id: 4, label: 'Max. 4 Farben (Festival)' },
+  { id: 0, label: 'Unbegrenzt (inkl. Regenbogen)' },
+];
+
 export const TEST_SCENES = [
   { id: 'off',    label: 'Aus' },
   { id: 'center', label: 'Mitte' },
@@ -97,6 +125,206 @@ function hexToRgb01(hex) {
 function sstep(a, b, x) {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
+}
+function lerpCol(a, b, t) {
+  const k = clamp(t, 0, 1);
+  return [
+    a[0] + (b[0] - a[0]) * k,
+    a[1] + (b[1] - a[1]) * k,
+    a[2] + (b[2] - a[2]) * k,
+  ];
+}
+
+function getFixtureSegCount(f) {
+  if (!f) return 1;
+  if (Number.isFinite(f.segmentCount) && f.segmentCount > 1) {
+    return Math.max(1, Math.min(8, Math.round(f.segmentCount)));
+  }
+  const pid = String(f.profileId || '').toLowerCase();
+  if (pid.startsWith('kls_bar') || pid.includes('4seg') || pid.includes('4_seg')) return 4;
+  return 1;
+}
+
+function selectAutoColorFx(look, phase, inBreak, L, build, dropb, ambientIdle, idleMode, seedOffset = 0, allowRainbow = false) {
+  if (ambientIdle && idleMode === 'chill') {
+    const calm = [5, 2, 9];
+    return calm[Math.floor(ih(look, 201 + seedOffset) * calm.length)];
+  }
+  if (build > 0.22) {
+    return ih(look, 202 + seedOffset) > 0.5 ? 0 : 1;
+  }
+  if (dropb < 12) {
+    const punchy = [0, 3, 4, 7, 1, 8];
+    return punchy[Math.floor(ih(look, 203 + seedOffset) * punchy.length)];
+  }
+  if (inBreak || L < 0.36) {
+    const smooth = allowRainbow ? [5, 2, 9, 6] : [5, 2, 9];
+    return smooth[Math.floor(ih(look, 204 + seedOffset) * smooth.length)];
+  }
+  // Groove / Energy: cohesive palette-based chases (no multi-hue rainbow unless unlimited)
+  const pool = allowRainbow ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] : [0, 1, 2, 3, 4, 5, 7, 8, 9];
+  return pool[Math.floor(ih(look, 205 + seedOffset) * pool.length)];
+}
+
+function evalColorFxSlot(fxPat, slotIdx, chainLen, opts) {
+  const len = Math.max(1, chainLen);
+  const {
+    phase,
+    beatPulse,
+    bass,
+    L,
+    look,
+    colors,
+    maxColors,
+    isSingleCustomColor,
+    isAuto,
+  } = opts;
+  const cols = colors && colors.length ? colors : [[1, 0, 0.5], [0, 0.8, 1]];
+  const nCols = cols.length;
+  const c0 = cols[0];
+  const normX = len > 1 ? slotIdx / (len - 1) : 0.5;
+  const pRank = Math.min(slotIdx, len - 1 - slotIdx);
+
+  let col = (pRank % 2 === 0) ? cols[0] : cols[1 % nCols];
+  let intenMul = 0.55 + 0.25 * bass + 0.20 * beatPulse;
+
+  if (fxPat === 0) {
+    // 0: Lauflicht (Chase ->) with crisp pure colors (no muddy in-between blends!)
+    const dir = (isAuto && ih(look, 211) > 0.55) ? -1 : 1;
+    const stepPos = phase * 2.0;
+    const lapIdx = Math.floor(Math.max(0, stepPos) / len);
+    const headCol = cols[lapIdx % nCols];
+    const bgCol = cols[(lapIdx + 1) % nCols];
+    const dCont = (((stepPos * dir) - slotIdx) % len + len) % len;
+    const tailLen = Math.max(1.6, Math.min(3.4, len * 0.36));
+    if (dCont < 1.0) {
+      col = isSingleCustomColor ? lerpCol(c0, WHITE, 0.35 * (1 - dCont)) : headCol;
+      intenMul = 0.94 + 0.16 * beatPulse;
+    } else if (dCont < tailLen) {
+      const t = 1 - (dCont - 1.0) / Math.max(0.5, tailLen - 1.0);
+      col = isSingleCustomColor ? c0 : (t > 0.45 ? headCol : bgCol);
+      intenMul = 0.20 + 0.72 * t * t;
+    } else {
+      col = isSingleCustomColor ? c0 : bgCol;
+      intenMul = 0.16 + 0.16 * bass;
+    }
+  } else if (fxPat === 1) {
+    // 1: Ping-Pong (Knight-Rider bounce L -> R -> L, crisp color per spot, flips every bounce)
+    const span = Math.max(1, len - 1);
+    const raw = Math.max(0, phase * 2.0);
+    const bounceIdx = Math.floor(raw / span);
+    const posInCycle = raw % (span * 2);
+    const headPos = posInCycle <= span ? posInCycle : (span * 2 - posInCycle);
+    const dist = Math.abs(slotIdx - headPos);
+    const spread = Math.max(0.75, len * 0.16);
+    const glow = Math.exp(-(dist * dist) / (2 * spread * spread));
+    const headCol = cols[bounceIdx % nCols];
+    const bgCol = cols[(bounceIdx + 1) % nCols];
+    col = isSingleCustomColor
+      ? lerpCol(c0, WHITE, glow * 0.42)
+      : (glow > 0.35 ? headCol : bgCol);
+    intenMul = 0.18 + 0.84 * glow + 0.12 * beatPulse;
+  } else if (fxPat === 2) {
+    // 2: Mitte <-> Aussen (Symmetric expanding / contracting wave, crisp palette colors)
+    const centerDist = len > 1 ? Math.abs(normX * 2 - 1) : 0;
+    const outward = (Math.floor(Math.max(0, phase) * 0.25) % 2) === 0;
+    const wavePos = frac(Math.max(0, phase) * 0.5);
+    const target = outward ? wavePos : (1 - wavePos);
+    const d = Math.abs(centerDist - target);
+    const ring = Math.exp(-(d * d) / 0.065);
+    const cyc = Math.floor(Math.max(0, phase) * 0.5);
+    const colA = cols[cyc % nCols];
+    const colB = cols[(cyc + 1) % nCols];
+    col = isSingleCustomColor
+      ? lerpCol(c0, WHITE, ring * 0.35)
+      : (ring > 0.35 ? colA : colB);
+    intenMul = 0.26 + 0.76 * ring + 0.14 * beatPulse;
+  } else if (fxPat === 3) {
+    // 3: Farb-Lauflicht (Full-brightness multi-color marquee across PAR + KLS)
+    const step = Math.floor(phase * 1.5);
+    const cIdx = ((slotIdx - step) % nCols + nCols) % nCols;
+    col = cols[cIdx];
+    const accentMod = Math.min(4, Math.max(2, nCols));
+    const isLead = (((slotIdx - step) % accentMod) + accentMod) % accentMod === 0;
+    intenMul = isLead
+      ? (0.88 + 0.18 * beatPulse)
+      : (0.48 + 0.28 * bass + 0.14 * beatPulse);
+  } else if (fxPat === 4) {
+    // 4: Wechsel-Takt (Odd / Even beat-synced color & brightness flip)
+    const tick = Math.floor(phase * 1.0);
+    const parity = ((slotIdx + tick) % 2 + 2) % 2;
+    const shift = Math.floor(Math.max(0, tick) / 4);
+    const c1 = cols[shift % nCols];
+    const c2 = cols[(shift + 1) % nCols];
+    col = parity === 0 ? c1 : c2;
+    intenMul = parity === 0 ? (0.90 + 0.18 * beatPulse) : (0.28 + 0.22 * bass);
+  } else if (fxPat === 5) {
+    // 5: Farbwelle (Smooth gliding palette wave — tight transition so colors stay clean, not muddy)
+    const tPos = frac(phase * 0.16 - normX * 0.45) * nCols;
+    const i0 = Math.floor(tPos) % nCols;
+    const i1 = (i0 + 1) % nCols;
+    const blend = sstep(0.32, 0.68, frac(tPos));
+    col = isSingleCustomColor
+      ? lerpCol(c0, WARM, 0.28 * (0.5 + 0.5 * Math.sin(phase * 1.2 + normX * PI * 2)))
+      : lerpCol(cols[i0], cols[i1], blend);
+    const wave = 0.56 + 0.36 * (0.5 + 0.5 * Math.sin(phase * 1.6 - normX * PI * 2));
+    intenMul = wave + 0.14 * beatPulse;
+  } else if (fxPat === 6) {
+    // 6: Regenbogen-Welle (Respects maxColors limit when 2..4, or full continuous rainbow when 0)
+    const baseHue = frac(phase * 0.08);
+    if (maxColors > 0) {
+      const bandCount = clamp(maxColors, 2, 4);
+      const bandIdx = Math.floor(frac(phase * 0.22 - normX * 0.65) * bandCount) % bandCount;
+      col = stageHueToRgb(baseHue + bandIdx / bandCount);
+    } else {
+      const hue = frac(phase * 0.12 - normX * 0.85);
+      col = stageHueToRgb(hue);
+    }
+    intenMul = 0.68 + 0.20 * bass + 0.16 * beatPulse;
+  } else if (fxPat === 7) {
+    // 7: Zufalls-Funkeln (Beat-synced random color pops across spots)
+    const step = Math.floor(phase * 2.0);
+    const h1 = ih(step * 17 + look, slotIdx + 11);
+    const h2 = ih(step * 31 + look, slotIdx + 53);
+    const activeProb = clamp(Math.max(1.2, len * 0.36) / len, 0.22, 0.55);
+    const forcedIdx = Math.floor(ih(step, 91 + look) * len);
+    const pops = h1 < activeProb || slotIdx === forcedIdx;
+    if (pops) {
+      col = isSingleCustomColor
+        ? lerpCol(c0, WHITE, 0.45)
+        : cols[Math.floor(h2 * nCols) % nCols];
+      intenMul = 0.94 + 0.16 * beatPulse;
+    } else {
+      col = cols[(Math.floor(Math.max(0, step) / 4) + (slotIdx % 2)) % nCols];
+      intenMul = 0.22 + 0.18 * bass;
+    }
+  } else if (fxPat === 8) {
+    // 8: Links / Rechts Wechsel (Clean L/R half-stage swap on beat)
+    const side = len > 1 ? (slotIdx >= len / 2 ? 1 : 0) : 0;
+    const tick = Math.floor(phase * 1.0);
+    const activeSide = ((tick % 2) + 2) % 2;
+    const shift = Math.floor(Math.max(0, tick) / 4);
+    const c1 = cols[shift % nCols];
+    const c2 = cols[(shift + 1) % nCols];
+    col = side === activeSide ? c1 : c2;
+    intenMul = side === activeSide ? (0.92 + 0.16 * beatPulse) : (0.28 + 0.22 * bass);
+  } else if (fxPat === 9) {
+    // 9: Beat-Farbwechsel (Cohesive color step every 2 beats with left-to-right ripple)
+    const shifted = phase * 0.5 - normX * 0.28;
+    const stepIdx = Math.floor(shifted);
+    col = cols[((stepIdx % nCols) + nCols) % nCols];
+    const edgePop = Math.exp(-frac(Math.max(0, shifted)) * 5.0);
+    intenMul = 0.60 + 0.32 * edgePop + 0.14 * bass;
+  } else {
+    // 10: Statisch (Classic symmetric pair coloring)
+    col = (pRank % 2 === 0) ? cols[0] : cols[1 % nCols];
+    intenMul = 0.52 + 0.32 * bass + 0.20 * beatPulse;
+  }
+
+  return {
+    col,
+    intenMul: clamp(intenMul * (0.54 + 0.46 * L), 0.08, 1.25),
+  };
 }
 
 export function ih(a, b) {
@@ -256,15 +484,15 @@ export function buildPresetRig(name) {
     add(8, 0.59, 0.08, 90, { id: 'dim_3',  name: 'Front Dimmer 3', profileId: 'dimmer_1ch', addr: 73, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
     add(8, 0.78, 0.08, 90, { id: 'dim_4',  name: 'Front Dimmer 4', profileId: 'dimmer_1ch', addr: 74, dmxEnabled: true, group: 'strobe', deskGroup: 'D' });
   } else if (name === 'mobile_dj') {
-    // Mobile DJ Setup: 4x Wash Moving Heads + KLS 4er-Bar + Center Effekt + Halogen-Blinder
+    // Mobile DJ Setup: 4x Wash Moving Heads + 4-Spot Bar + Center Effect + Halogen Blinder
     add(0, 0.28, 0.66, 285, { id: 'mh1', name: 'Wash MH 1 (Links Außen)',  addr: 17, dmxEnabled: true });
     add(0, 0.39, 0.66, 275, { id: 'mh2', name: 'Wash MH 2 (Links Innen)',  addr: 25, dmxEnabled: true });
     add(0, 0.61, 0.66, 265, { id: 'mh3', name: 'Wash MH 3 (Rechts Innen)', addr: 33, dmxEnabled: true });
     add(0, 0.72, 0.66, 255, { id: 'mh4', name: 'Wash MH 4 (Rechts Außen)', addr: 41, dmxEnabled: true });
-    add(1, 0.38, 0.14, 90,  { id: 'kls1', name: 'KLS 4er-Bar (DMX 1–15)',  profileId: 'kls_bar_15ch_a', addr: 1, dmxEnabled: true });
-    add(1, 0.46, 0.14, 90,  { id: 'kls2', name: 'KLS Spot 2 (Visual)',     dmxEnabled: false });
-    add(1, 0.54, 0.14, 90,  { id: 'kls3', name: 'KLS Spot 3 (Visual)',     dmxEnabled: false });
-    add(1, 0.62, 0.14, 90,  { id: 'kls4', name: 'KLS Spot 4 (Visual)',     dmxEnabled: false });
+    add(1, 0.38, 0.14, 90,  { id: 'kls1', name: '4er Spot-Bar (DMX 1–15)', profileId: 'kls_bar_15ch_a', addr: 1, dmxEnabled: true });
+    add(1, 0.46, 0.14, 90,  { id: 'kls2', name: 'Spot-Bar 2 (Visual)',     dmxEnabled: false });
+    add(1, 0.54, 0.14, 90,  { id: 'kls3', name: 'Spot-Bar 3 (Visual)',     dmxEnabled: false });
+    add(1, 0.62, 0.14, 90,  { id: 'kls4', name: 'Spot-Bar 4 (Visual)',     dmxEnabled: false });
     add(11, 0.50, 0.08, 90, { id: 'flw1', name: 'Center Effekt / Flower',  profileId: 'rgb_par', addr: 49, dmxEnabled: true });
     add(12, 0.22, 0.66, 270,{ id: 'bld1', name: 'Halogen-Blinder L/R',     profileId: 'halogen_blinder_2', addr: 53, dmxEnabled: true });
     add(12, 0.78, 0.66, 270,{ id: 'bld2', name: 'Halogen-Blinder R (Vis)', dmxEnabled: false });
@@ -394,6 +622,10 @@ export class ShowEngine {
       movePattern: -1,
       moveSpeed: 0.6,
       moveSize: 0.6,
+      colorFx: -1,
+      colorFxSpeed: 1.0,
+      colorFxMix: 'mixed',
+      colorFxMaxColors: 3,
       idleMode: 'chill',
       idleColor: 'auto',
       intensity: 1.0,
@@ -418,6 +650,8 @@ export class ShowEngine {
     this.panS = new Float32Array(128).fill(0.5);
     this.tiltS = new Float32Array(128).fill(0.5);
     this.colS = Array.from({ length: 128 }, () => [1, 1, 1]);
+    this.segColS = new Map();
+    this.segIntenS = new Map();
     this.cAS = [1, 0, 0.55];
     this.cBS = [0, 0.78, 1];
 
@@ -1462,6 +1696,138 @@ export class ShowEngine {
     let sumBars  = 0, cntBars  = 0;
     let avgPan = 0.5, avgTilt = 0.5;
 
+    // -------------------------------------------------------------------------
+    // Generic Spatial Color-Change & Chase FX Engine (Wash, PAR, Multi-Spot Bars,
+    // LED Bars & optionally Moving Heads)
+    // -------------------------------------------------------------------------
+    const colorFxMix = (this.settings.colorFxMix === 'separate' || this.settings.colorFxMix === 'mixed_bars' || this.settings.colorFxMix === 'all')
+      ? this.settings.colorFxMix
+      : 'mixed';
+    const rawMaxColors = Number(this.settings.colorFxMaxColors ?? 3);
+    const colorFxMaxColors = (rawMaxColors === 0) ? 0 : clamp(Math.round(rawMaxColors) || 3, 2, 4);
+    const allowAutoRainbow = colorFxMaxColors === 0;
+    const cfgColorFx = this.settings.colorFx;
+    const isAutoColorFx = !(typeof cfgColorFx === 'number' && cfgColorFx >= 0 && cfgColorFx < COLOR_FX_PATTERNS.length);
+    const activeColorFx = isAutoColorFx
+      ? selectAutoColorFx(this.look, this.phaseLabel, this.inBreak, this.L, this.build, dropb, ambientIdle, idleMode, 0, allowAutoRainbow)
+      : cfgColorFx;
+    const colorFxSpeed = clamp(Number(this.settings.colorFxSpeed ?? 1.0), 0.25, 2.0)
+      * (ambientIdle && idleMode === 'chill' ? 0.45 : (this.build > 0.22 ? (1.0 + this.build * 0.9) : 1.0));
+    const colorFxPhase = this.tb * colorFxSpeed;
+
+    // Build active FX color pool respecting 1/2/3 custom colors and configurable colorFxMaxColors limit
+    const isSingleCustomColor = this.settings.palette === -2 && Number(this.settings.customColorCount) === 1;
+    let fxColors;
+    if (this.settings.palette === -2) {
+      const cc = clamp(Number(this.settings.customColorCount) || 2, 1, 3);
+      if (cc === 1) fxColors = [this.cAS, WARM];
+      else if (cc === 2) fxColors = [this.cAS, this.cBS];
+      else fxColors = [this.cAS, this.cBS, cT];
+    } else {
+      fxColors = [this.cAS, this.cBS, cT, cAcc];
+    }
+    if (colorFxMaxColors > 0 && fxColors.length > colorFxMaxColors) {
+      fxColors = fxColors.slice(0, colorFxMaxColors);
+    }
+
+    // Detect multi-segment wash bar accompanied by visual-only sibling spots (e.g. 1 DMX bar + 3 visual spots)
+    const multiSegSiblingBindings = new Map();
+    const visualOnlyWash = [];
+    for (let i = 0; i < n; i++) {
+      const f = this.fixtures[i];
+      if (f && f.t === 1 && f.dmxEnabled === false) visualOnlyWash.push(i);
+    }
+    visualOnlyWash.sort((a, b) => this.fixtures[a].x - this.fixtures[b].x || a - b);
+    const multiSegWashIndices = [];
+    for (let i = 0; i < n; i++) {
+      const f = this.fixtures[i];
+      if (f && f.t === 1 && f.dmxEnabled !== false && getFixtureSegCount(f) > 1) multiSegWashIndices.push(i);
+    }
+    if (multiSegWashIndices.length === 1) {
+      const mIdx = multiSegWashIndices[0];
+      const sc = getFixtureSegCount(this.fixtures[mIdx]);
+      if (visualOnlyWash.length === sc - 1) {
+        const group = [mIdx, ...visualOnlyWash].sort((a, b) => this.fixtures[a].x - this.fixtures[b].x || a - b);
+        multiSegSiblingBindings.set(mIdx, group);
+      }
+    }
+
+    // Assemble spatial left-to-right color FX chain(s)
+    // Each entry: { fxIdx, segIdx (-1 for whole fixture, 0..N-1 for virtual segment), x, chainKey }
+    const chains = new Map();
+    const fixtureChainEntries = new Map(); // fxIdx -> array of entries
+    const includeBarInFx = colorFxMix === 'mixed_bars' || colorFxMix === 'all';
+    const includeHeadsInFx = colorFxMix === 'all';
+    for (let i = 0; i < n; i++) {
+      const f = this.fixtures[i];
+      if (!f) continue;
+      if (f.profileId === 'dimmer_1ch') continue; // pure monochrome dimmer
+      const isWashOrPar = f.t === 1 || f.t === 8;
+      const isBar = f.t === 4;
+      const isHead = f.t === 0 || f.t === 9;
+      if (!isWashOrPar && !(includeBarInFx && isBar) && !(includeHeadsInFx && isHead)) continue;
+
+      const chainKey = colorFxMix === 'separate'
+        ? (f.t === 8 ? 'par' : f.t === 4 ? 'bar' : (isHead ? 'head' : 'wash'))
+        : 'all';
+      if (!chains.has(chainKey)) chains.set(chainKey, []);
+      const list = chains.get(chainKey);
+
+      const segCount = getFixtureSegCount(f);
+      const hasBoundSiblings = multiSegSiblingBindings.has(i);
+      if (segCount > 1 && !hasBoundSiblings && !isHead) {
+        // Standalone multi-segment bar: expand into virtual spatial spots across its width
+        const halfSpread = 0.045;
+        const arr = [];
+        for (let s = 0; s < segCount; s++) {
+          const offset = segCount > 1 ? ((s / (segCount - 1)) * 2 - 1) * halfSpread : 0;
+          const entry = { fxIdx: i, segIdx: s, x: f.x + offset, chainKey, slotIdx: 0, chainLen: 1 };
+          list.push(entry);
+          arr.push(entry);
+        }
+        fixtureChainEntries.set(i, arr);
+      } else {
+        const entry = { fxIdx: i, segIdx: -1, x: f.x, chainKey, slotIdx: 0, chainLen: 1 };
+        list.push(entry);
+        fixtureChainEntries.set(i, [entry]);
+      }
+    }
+
+    // Sort each chain strictly left-to-right and evaluate the active color FX per slot
+    const slotEvalResult = new Map(); // entry -> { col, intenMul }
+    const chainFxPattern = new Map();
+    for (const [chainKey, list] of chains.entries()) {
+      list.sort((a, b) => a.x - b.x || a.fxIdx - b.fxIdx || a.segIdx - b.segIdx);
+      const len = list.length;
+      const seedOffset = chainKey === 'par' ? 23 : chainKey === 'bar' ? 47 : 0;
+      const fxPat = isAutoColorFx
+        ? selectAutoColorFx(this.look, this.phaseLabel, this.inBreak, this.L, this.build, dropb, ambientIdle, idleMode, seedOffset, allowAutoRainbow)
+        : activeColorFx;
+      chainFxPattern.set(chainKey, fxPat);
+      for (let k = 0; k < len; k++) {
+        const entry = list[k];
+        entry.slotIdx = k;
+        entry.chainLen = len;
+        slotEvalResult.set(entry, evalColorFxSlot(fxPat, k, len, {
+          phase: colorFxPhase,
+          beatPulse: this.beatPulse,
+          bass: this.bass,
+          L: this.L,
+          look: this.look + seedOffset,
+          colors: fxColors,
+          maxColors: colorFxMaxColors,
+          isSingleCustomColor,
+          isAuto: isAutoColorFx,
+        }));
+      }
+    }
+
+    const kcFast = 1 - Math.exp(-dt * 20);
+    const kcSmooth = 1 - Math.exp(-dt * 11);
+    const isSnappyColorFx = activeColorFx === 0 || activeColorFx === 3 || activeColorFx === 4 || activeColorFx === 7 || activeColorFx === 8;
+    const kcFx = isSnappyColorFx ? kcFast : kcSmooth;
+    const kiSeg = 1 - Math.exp(-dt * 24);
+
     for (let i = 0; i < n; i++) {
       const f = this.fixtures[i];
       const ord = orderInGroup[i];
@@ -1476,6 +1842,9 @@ export class ShowEngine {
       let tilt = 0.5;
       let inten = master;
       let col = (pRank % 2 === 0) ? this.cAS : this.cBS;
+      let segStates = null;
+      const fxEntries = fixtureChainEntries.get(i) || null;
+      const inColorFxChain = Boolean(fxEntries && fxEntries.length > 0 && !staticIdle && activeColorFx !== 10);
 
       if (f.t === 0 || f.t === 9) {
         // Real 3D Pan (-1..+1) & Tilt (-1..+1) choreography per Moving Head
@@ -1573,9 +1942,13 @@ export class ShowEngine {
         }
         inten = dim * master;
 
-        // Guaranteed symmetric color assignment: outer pair = A, inner pair = B (3rd color accent on hats/spots)
+        // Color assignment: follows unified color FX chain when mode='all', else symmetric pairs
         if (staticIdle && idleColor === 'rainbow') {
           col = RAINBOW_COLS[ord % RAINBOW_COLS.length];
+        } else if (!staticIdle && includeHeadsInFx && fxEntries && fxEntries.length === 1 && activeColorFx !== 10) {
+          const ev = slotEvalResult.get(fxEntries[0]);
+          col = ev ? ev.col : ((pRank % 2 === 0) ? this.cAS : this.cBS);
+          if (ev) inten = clamp(inten * (0.45 + 0.65 * clamp(ev.intenMul, 0.2, 1.1)), 0, 1.25);
         } else {
           col = (pRank % 2 === 0) ? this.cAS : this.cBS;
           if (!ambientIdle && this.settings.palette === -2 && this.settings.customColorCount === 3 && this.hatPulse > 0.45 && pRank === 1) {
@@ -1598,13 +1971,34 @@ export class ShowEngine {
           col: [...col],
         });
       } else if (f.t === 1 || f.t === 8) {
-        // Wash / Front PAR (guaranteed symmetric pair coloring!)
+        // Wash / Multi-Spot Bar / LED PAR with dynamic color-change & chase effects
         if (staticIdle) {
           inten = 0.68 * master;
           col = idleColor === 'rainbow'
             ? RAINBOW_COLS[ord % RAINBOW_COLS.length]
             : ((pRank % 2 === 0) ? this.cAS : this.cBS);
+        } else if (fxEntries && fxEntries.length > 1) {
+          // Standalone multi-segment bar: evaluate all segments along the spatial chain
+          segStates = new Array(fxEntries.length);
+          let maxSegInten = 0;
+          let leadCol = this.cAS;
+          for (let s = 0; s < fxEntries.length; s++) {
+            const ev = slotEvalResult.get(fxEntries[s]) || { col: this.cAS, intenMul: 0.6 };
+            const sInten = clamp(ev.intenMul * master, 0, 1.25);
+            segStates[s] = { col: ev.col, inten: sInten };
+            if (sInten >= maxSegInten) {
+              maxSegInten = sInten;
+              leadCol = ev.col;
+            }
+          }
+          inten = maxSegInten;
+          col = leadCol;
+        } else if (fxEntries && fxEntries.length === 1) {
+          const ev = slotEvalResult.get(fxEntries[0]) || { col: this.cAS, intenMul: 0.6 };
+          inten = ev.intenMul * master;
+          col = ev.col;
         } else {
+          // Fallback (e.g. 1ch monochrome dimmer_1ch)
           const pulse = 0.48 + 0.35 * this.bass + 0.20 * this.beatPulse;
           inten = pulse * (0.50 + 0.50 * this.L) * master;
           col = (pRank % 2 === 0) ? this.cAS : this.cBS;
@@ -1630,6 +2024,25 @@ export class ShowEngine {
           const blinderAmt = clamp(this.blinder * 1.25 + (this.build > 0.35 ? (this.build - 0.35) * 1.2 : 0), 0, 1.35) * master;
           inten = Math.max(baseInten * 0.75, blinderAmt);
           col = WARM;
+        } else if (f.t === 4 && !staticIdle && fxEntries && fxEntries.length > 1) {
+          segStates = new Array(fxEntries.length);
+          let maxSegInten = 0;
+          let leadCol = this.cAS;
+          for (let s = 0; s < fxEntries.length; s++) {
+            const ev = slotEvalResult.get(fxEntries[s]) || { col: this.cAS, intenMul: 0.6 };
+            const sInten = clamp(ev.intenMul * master, 0, 1.25);
+            segStates[s] = { col: ev.col, inten: sInten };
+            if (sInten >= maxSegInten) {
+              maxSegInten = sInten;
+              leadCol = ev.col;
+            }
+          }
+          inten = maxSegInten;
+          col = leadCol;
+        } else if (f.t === 4 && !staticIdle && fxEntries && fxEntries.length === 1) {
+          const ev = slotEvalResult.get(fxEntries[0]) || { col: this.cAS, intenMul: 0.6 };
+          inten = ev.intenMul * master;
+          col = ev.col;
         } else {
           inten = baseInten;
           col = i % 2 === 0 ? this.cAS : this.cBS;
@@ -1658,9 +2071,9 @@ export class ShowEngine {
         col = WHITE;
       }
 
-      // Density gating (never turns off outer pair pRank === 0 or any fixture during Ambient/Idle!)
+      // Density gating (never turns off outer pair pRank === 0, active color FX chases, or Ambient/Idle!)
       let gate = 1.0;
-      const bypassGate = ambientIdle || pRank === 0 || f.t === 5 || f.t === 6 || f.t === 7 || f.t === 10 || f.t === 11 || f.t === 2 || (f.t === 12 && (this.blinder > 0.1 || this.build > 0.3));
+      const bypassGate = ambientIdle || inColorFxChain || pRank === 0 || f.t === 5 || f.t === 6 || f.t === 7 || f.t === 10 || f.t === 11 || f.t === 2 || (f.t === 12 && (this.blinder > 0.1 || this.build > 0.3));
       if (!bypassGate) {
         if (dens < 0.85 && ih(this.look, 300 + f.t * 17 + pRank) > dens + 0.15) {
           gate = 0.0;
@@ -1670,29 +2083,75 @@ export class ShowEngine {
       inten *= this.act[i];
 
       // Apply optional per-fixture explicit colorRole override ('A' | 'B' | 'Acc' | 'W')
-      if (f.colorRole === 'A') col = this.cAS;
-      else if (f.colorRole === 'B') col = this.cBS;
-      else if (f.colorRole === 'Acc') col = cAcc;
-      else if (f.colorRole === 'W') col = WHITE;
-
-      // Apply per-fixture dimmer limit
-      if (Number.isFinite(f.dimLimit) && f.dimLimit < 100) {
-        inten *= clamp(f.dimLimit / 100, 0.1, 1.0);
-      }
-
-      // LED Moving Heads & KLS Washes snap to crisp white strobe during active strobe bursts / Hold Strobe
-      const ledStrobeActive = (this.holdStrobe || this.strobeBurst > 0) && (f.t === 0 || f.t === 1 || f.t === 8 || f.t === 9);
-      if (ledStrobeActive) {
-        col = COLD;
-        inten = this.strobeVal * master * 1.25;
-        for (let j = 0; j < 3; j++) this.colS[i][j] = col[j];
-      } else {
-        for (let j = 0; j < 3; j++) {
-          this.colS[i][j] += (col[j] - this.colS[i][j]) * kc;
+      const pinnedCol = f.colorRole === 'A' ? this.cAS
+        : f.colorRole === 'B' ? this.cBS
+        : f.colorRole === 'Acc' ? cAcc
+        : f.colorRole === 'W' ? WHITE
+        : null;
+      if (pinnedCol) {
+        col = pinnedCol;
+        if (segStates) {
+          for (let s = 0; s < segStates.length; s++) segStates[s].col = pinnedCol;
         }
       }
 
-      states[i] = {
+      // Apply per-fixture dimmer limit
+      const dimScale = (Number.isFinite(f.dimLimit) && f.dimLimit < 100)
+        ? clamp(f.dimLimit / 100, 0.1, 1.0)
+        : 1.0;
+      inten *= dimScale;
+
+      // LED Moving Heads & KLS Washes snap to crisp white strobe during active strobe bursts / Hold Strobe
+      const ledStrobeActive = (this.holdStrobe || this.strobeBurst > 0) && (f.t === 0 || f.t === 1 || f.t === 8 || f.t === 9);
+      const colSmoothK = inColorFxChain ? kcFx : kc;
+      if (ledStrobeActive) {
+        col = COLD;
+        inten = this.strobeVal * master * 1.25 * dimScale;
+        for (let j = 0; j < 3; j++) this.colS[i][j] = col[j];
+      } else {
+        for (let j = 0; j < 3; j++) {
+          this.colS[i][j] += (col[j] - this.colS[i][j]) * colSmoothK;
+        }
+      }
+
+      let finalSegments = null;
+      if (segStates && segStates.length > 0) {
+        const segKey = f.id || `fx_${i}`;
+        let prevCols = this.segColS.get(segKey);
+        let prevInts = this.segIntenS.get(segKey);
+        if (!prevCols || prevCols.length !== segStates.length) {
+          prevCols = segStates.map(s => [...s.col]);
+          this.segColS.set(segKey, prevCols);
+        }
+        if (!prevInts || prevInts.length !== segStates.length) {
+          prevInts = segStates.map(s => s.inten * dimScale * this.act[i]);
+          this.segIntenS.set(segKey, prevInts);
+        }
+        finalSegments = new Array(segStates.length);
+        let maxSmoothedInten = 0;
+        for (let s = 0; s < segStates.length; s++) {
+          if (ledStrobeActive) {
+            prevCols[s][0] = COLD[0];
+            prevCols[s][1] = COLD[1];
+            prevCols[s][2] = COLD[2];
+            prevInts[s] = inten;
+          } else {
+            const targetInt = clamp(segStates[s].inten * dimScale * this.act[i], 0, 1.35);
+            for (let j = 0; j < 3; j++) {
+              prevCols[s][j] += (segStates[s].col[j] - prevCols[s][j]) * colSmoothK;
+            }
+            prevInts[s] += (targetInt - prevInts[s]) * kiSeg;
+          }
+          if (prevInts[s] > maxSmoothedInten) maxSmoothedInten = prevInts[s];
+          finalSegments[s] = {
+            col: [prevCols[s][0], prevCols[s][1], prevCols[s][2]],
+            inten: clamp(prevInts[s], 0, 1.35),
+          };
+        }
+        if (!ledStrobeActive) inten = maxSmoothedInten;
+      }
+
+      const stObj = {
         id: f.id,
         ang,
         pan,
@@ -1700,6 +2159,29 @@ export class ShowEngine {
         inten: clamp(inten, 0, 1.35),
         col: [this.colS[i][0], this.colS[i][1], this.colS[i][2]],
       };
+      if (finalSegments) {
+        stObj.segments = finalSegments;
+        stObj.segmentsVirtual = true;
+      }
+      states[i] = stObj;
+    }
+
+    // Bind visual-only sibling spots 1:1 onto their multi-segment DMX bar's segments
+    for (const [mIdx, groupIndices] of multiSegSiblingBindings.entries()) {
+      if (!states[mIdx]) continue;
+      const boundSegs = groupIndices.map(gIdx => {
+        const gSt = states[gIdx];
+        return {
+          col: gSt?.col ? [...gSt.col] : [...this.cAS],
+          inten: clamp(gSt?.inten ?? 0, 0, 1.35),
+        };
+      });
+      states[mIdx].segments = boundSegs;
+      let maxInt = states[mIdx].inten;
+      for (const bs of boundSegs) {
+        if (bs.inten > maxInt) maxInt = bs.inten;
+      }
+      states[mIdx].inten = clamp(maxInt, 0, 1.35);
     }
 
     headChannels.sort((a, b) => a.ord - b.ord);
@@ -1734,6 +2216,10 @@ export class ShowEngine {
       song: this.song,
       movePattern: movePat,
       movePatternName: MOVE_PATTERNS[movePat] || '',
+      colorFx: activeColorFx,
+      colorFxName: COLOR_FX_PATTERNS[activeColorFx] || '',
+      colorFxMix,
+      colorFxMaxColors,
       phaseLabel: this.phaseLabel,
       cA: [...this.cAS],
       cB: [...this.cBS],

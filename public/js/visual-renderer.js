@@ -662,12 +662,46 @@ export class StageRenderer {
           }
         }
       } else if (f.t === 1) {
-        // Wash wide soft glow cone
-        const rad = H * 0.42;
-        const cx = x + Math.cos(st.ang) * H * 0.24;
-        const cy = y + Math.sin(st.ang) * H * 0.24;
+        // Wash / Multi-Spot Bar wide soft glow cone(s)
+        if (st.segmentsVirtual && Array.isArray(st.segments) && st.segments.length > 1) {
+          const segN = st.segments.length;
+          const barW = 72 * S;
+          const rad = H * 0.28;
+          for (let s = 0; s < segN; s++) {
+            const sSt = st.segments[s];
+            const sInt = clamp(sSt?.inten ?? 0, 0, 1.2);
+            if (sInt <= 0.02) continue;
+            const sCol = sSt?.col || col;
+            const ox = ((s / (segN - 1)) - 0.5) * barW;
+            const cx = x + ox + Math.cos(st.ang) * H * 0.20;
+            const cy = y + Math.sin(st.ang) * H * 0.20;
+            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+            g.addColorStop(0, rgbStr(sCol, sInt * 0.26 * bloom));
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(cx, cy, rad, 0, PI * 2);
+            ctx.fill();
+          }
+        } else {
+          const rad = H * 0.42;
+          const cx = x + Math.cos(st.ang) * H * 0.24;
+          const cy = y + Math.sin(st.ang) * H * 0.24;
+          const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+          g.addColorStop(0, rgbStr(col, inten * 0.28 * bloom));
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, 0, PI * 2);
+          ctx.fill();
+        }
+      } else if (f.t === 8) {
+        // LED PAR directional color wash cone
+        const rad = H * 0.24;
+        const cx = x + Math.cos(st.ang) * H * 0.14;
+        const cy = y + Math.sin(st.ang) * H * 0.14;
         const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-        g.addColorStop(0, rgbStr(col, inten * 0.28 * bloom));
+        g.addColorStop(0, rgbStr(col, inten * 0.26 * bloom));
         g.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = g;
         ctx.beginPath();
@@ -825,11 +859,20 @@ export class StageRenderer {
         ctx.globalCompositeOperation = 'lighter';
         for (let j = 0; j < 8; j++) {
           const lx = -barLen * 0.44 + (j / 7) * barLen * 0.88;
-          const wave = isSun
-            ? (frame.blinder > 0.25 ? 1.0 : 0.25 + 0.75 * Math.abs(Math.sin(frame.tb * 1.5 + j * 0.55)))
-            : ((Math.floor(frame.tb * 4) + j) % 4 === 0 ? 1 : 0.22 + 0.5 * frame.bass);
-          const v = st.inten * wave;
-          ctx.fillStyle = rgbStr(st.col, clamp(v, 0, 1));
+          let ledCol = st.col;
+          let v;
+          if (!isSun && Array.isArray(st.segments) && st.segments.length > 0) {
+            const sIdx = Math.min(st.segments.length - 1, Math.floor((j / 8) * st.segments.length));
+            const sSt = st.segments[sIdx];
+            ledCol = sSt?.col || st.col;
+            v = sSt?.inten ?? st.inten;
+          } else {
+            const wave = isSun
+              ? (frame.blinder > 0.25 ? 1.0 : 0.25 + 0.75 * Math.abs(Math.sin(frame.tb * 1.5 + j * 0.55)))
+              : ((Math.floor(frame.tb * 4) + j) % 4 === 0 ? 1 : 0.22 + 0.5 * frame.bass);
+            v = st.inten * wave;
+          }
+          ctx.fillStyle = rgbStr(ledCol, clamp(v, 0, 1));
           ctx.beginPath();
           ctx.arc(lx, 0, (isSun ? 5.2 : 4.0) * S, 0, PI * 2);
           ctx.fill();
@@ -872,6 +915,35 @@ export class StageRenderer {
         ctx.beginPath();
         ctx.arc(x, y, r, 0, PI * 2);
         ctx.fill();
+      } else if (f.t === 1 && st.segmentsVirtual && Array.isArray(st.segments) && st.segments.length > 1) {
+        // Standalone multi-segment spot bar: render bar housing + individual glowing spots
+        const segN = st.segments.length;
+        const barW = 72 * S;
+        ctx.fillStyle = '#141824';
+        ctx.fillRect(x - barW * 0.58, y - 5 * S, barW * 1.16, 10 * S);
+        for (let s = 0; s < segN; s++) {
+          const sx = x + ((s / (segN - 1)) - 0.5) * barW;
+          const sSt = st.segments[s];
+          const sInt = clamp(sSt?.inten ?? 0, 0, 1.2);
+          const sCol = sSt?.col || st.col;
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.fillStyle = '#191e2c';
+          ctx.beginPath();
+          ctx.arc(sx, y, 6.2 * S, 0, PI * 2);
+          ctx.fill();
+          if (sInt > 0.04) {
+            ctx.globalCompositeOperation = 'lighter';
+            const glowR = 26 * S * (0.55 + 0.65 * sInt);
+            const g = ctx.createRadialGradient(sx, y, 0, sx, y, glowR);
+            g.addColorStop(0, `rgba(255,255,255,${clamp(sInt, 0, 1).toFixed(3)})`);
+            g.addColorStop(0.28, rgbStr(sCol, clamp(sInt * 0.9, 0, 1)));
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(sx, y, glowR, 0, PI * 2);
+            ctx.fill();
+          }
+        }
       } else {
         // Housing + bright glowing lens + anamorphic flare for strobes/blinders/heads
         ctx.fillStyle = '#151822';

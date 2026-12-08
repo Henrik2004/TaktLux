@@ -6,7 +6,7 @@
 
 'use strict';
 
-import { ShowEngine, FX_TYPES, MOVE_PATTERNS, IDLE_MODES, IDLE_COLORS, buildPresetRig } from './show-engine.js';
+import { ShowEngine, FX_TYPES, MOVE_PATTERNS, COLOR_FX_PATTERNS, COLOR_FX_MIX_MODES, COLOR_FX_MAX_COLORS, IDLE_MODES, IDLE_COLORS, buildPresetRig } from './show-engine.js';
 import { ShowDesk } from './show-desk.js';
 import { StageRenderer, BACKDROP_PATTERNS } from './visual-renderer.js';
 import { WolfmixMidiController, DmxUniverseEngine } from './hardware-bridges.js';
@@ -435,6 +435,28 @@ movePatternSelect.addEventListener('change', () => {
   persistShowConfig();
 });
 
+const colorFxSelect = document.getElementById('colorFxSelect');
+colorFxSelect.innerHTML = '<option value="-1">Automatisch (wechselt mit Look)</option>' +
+  COLOR_FX_PATTERNS.map((name, i) => `<option value="${i}">${i + 1}. ${escHtml(name)}</option>`).join('');
+colorFxSelect.addEventListener('change', () => {
+  engine.settings.colorFx = Number(colorFxSelect.value);
+  persistShowConfig();
+});
+
+const colorFxMixSelect = document.getElementById('colorFxMixSelect');
+colorFxMixSelect.innerHTML = COLOR_FX_MIX_MODES.map(m => `<option value="${escHtml(m.id)}">${escHtml(m.label)}</option>`).join('');
+colorFxMixSelect.addEventListener('change', () => {
+  engine.settings.colorFxMix = colorFxMixSelect.value;
+  persistShowConfig();
+});
+
+const colorFxMaxColorsSelect = document.getElementById('colorFxMaxColorsSelect');
+colorFxMaxColorsSelect.innerHTML = COLOR_FX_MAX_COLORS.map(m => `<option value="${m.id}">${escHtml(m.label)}</option>`).join('');
+colorFxMaxColorsSelect.addEventListener('change', () => {
+  engine.settings.colorFxMaxColors = Number(colorFxMaxColorsSelect.value);
+  persistShowConfig();
+});
+
 const idleModeSelect = document.getElementById('idleModeSelect');
 const idleColorSelect = document.getElementById('idleColorSelect');
 const idleColorRow = document.getElementById('idleColorRow');
@@ -545,6 +567,9 @@ function updateRoleUI() {
 function syncShowControlsFromEngine() {
   backdropPatternSelect.value = String(engine.settings.backdropPattern ?? -1);
   movePatternSelect.value = String(engine.settings.movePattern ?? -1);
+  colorFxSelect.value = String(engine.settings.colorFx ?? -1);
+  colorFxMixSelect.value = engine.settings.colorFxMix || 'mixed';
+  colorFxMaxColorsSelect.value = String(engine.settings.colorFxMaxColors ?? 3);
   idleModeSelect.value = engine.settings.idleMode || 'chill';
   idleColorSelect.value = engine.settings.idleColor || 'auto';
   syncIdleColorRow();
@@ -553,6 +578,7 @@ function syncShowControlsFromEngine() {
   syncSlider('slStrobeAmt', 'outStrobeAmt', Math.round((engine.settings.strobeAmt ?? 0.55) * 100));
   syncSlider('slMoveSpeed', 'outMoveSpeed', Math.round((engine.settings.moveSpeed ?? 0.6) * 100));
   syncSlider('slMoveSize', 'outMoveSize', Math.round((engine.settings.moveSize ?? 0.6) * 100));
+  syncSlider('slColorFxSpeed', 'outColorFxSpeed', Math.round((engine.settings.colorFxSpeed ?? 1.0) * 100));
   syncSlider('slSens', 'outSens', Math.round((engine.settings.sensitivity ?? 0.55) * 100));
   syncSlider('slReflect', 'outReflect', Math.round((engine.settings.reflect ?? 0.6) * 100));
 
@@ -921,7 +947,7 @@ const { renderMidiPorts, updateMidiStatusUI, renderMidiTables, updateHwStatusUI 
 // ---------------------------------------------------------------------------
 const BUILTIN_PRESETS = [
   ['festival',    'Festival-Mainstage (Voll-Rig)'],
-  ['mobile_dj',   'Mobile DJ-Rig (4× Wash MH + KLS + Blinder)'],
+  ['mobile_dj',   'Mobile DJ-Rig (4× Wash MH + 4er-Bar + Blinder)'],
   ['live_stage',  'Live-Bühne / Show-Rig (4× Beam, 2× Spot, 2× Wash, 4× Dimmer)'],
   ['club',        'Club-Setup'],
   ['warehouse',   'Warehouse Techno (LED-Bars & Strobos)'],
@@ -1097,6 +1123,9 @@ async function loadConfig() {
   syncRigPresetValue(presetVal);
   backdropPatternSelect.value = String(engine.settings.backdropPattern ?? -1);
   movePatternSelect.value = String(engine.settings.movePattern ?? -1);
+  colorFxSelect.value = String(engine.settings.colorFx ?? -1);
+  colorFxMixSelect.value = engine.settings.colorFxMix || 'mixed';
+  colorFxMaxColorsSelect.value = String(engine.settings.colorFxMaxColors ?? 3);
   idleModeSelect.value = engine.settings.idleMode || 'chill';
   idleColorSelect.value = engine.settings.idleColor || 'auto';
   syncIdleColorRow();
@@ -1105,6 +1134,7 @@ async function loadConfig() {
   syncSlider('slStrobeAmt', 'outStrobeAmt', Math.round((engine.settings.strobeAmt ?? 0.55) * 100));
   syncSlider('slMoveSpeed', 'outMoveSpeed', Math.round((engine.settings.moveSpeed ?? 0.6) * 100));
   syncSlider('slMoveSize', 'outMoveSize', Math.round((engine.settings.moveSize ?? 0.6) * 100));
+  syncSlider('slColorFxSpeed', 'outColorFxSpeed', Math.round((engine.settings.colorFxSpeed ?? 1.0) * 100));
   syncSlider('slSens', 'outSens', Math.round((engine.settings.sensitivity ?? 0.55) * 100));
   syncSlider('slReflect', 'outReflect', Math.round((engine.settings.reflect ?? 0.6) * 100));
 
@@ -1436,6 +1466,8 @@ function updateSelectedFromInspector(sourceEl = null) {
         fx.group = newProf.category;
         document.getElementById('inspGroup').value = fx.group;
       }
+      const normalized = normalizeFixtureInstance(fx, 0, profileMap);
+      fx.segmentCount = normalized.segmentCount || 1;
     }
   } else {
     fx.t = Number(document.getElementById('inspVisualType').value) || 0;
@@ -2079,6 +2111,7 @@ bindSlider('slHaze', 'outHaze', 'haze');
 bindSlider('slStrobeAmt', 'outStrobeAmt', 'strobeAmt');
 bindSlider('slMoveSpeed', 'outMoveSpeed', 'moveSpeed');
 bindSlider('slMoveSize', 'outMoveSize', 'moveSize');
+bindSlider('slColorFxSpeed', 'outColorFxSpeed', 'colorFxSpeed');
 bindSlider('slSens', 'outSens', 'sensitivity');
 bindSlider('slReflect', 'outReflect', 'reflect');
 
@@ -2934,10 +2967,11 @@ function paintUI() {
             : engine.audioMode === 'mic' ? 'Line-In'
               : `Demo ${engine.demoBpm} BPM`;
       const moveStr = engine.running && frame.movePatternName ? ` • ${frame.movePatternName}` : '';
+      const fxStr = engine.running && frame.colorFxName ? ` • FX: ${frame.colorFxName}` : '';
       const prefix = isMasterClient ? '' : `${t('remote.pill')} • `;
       const remCount = latestHwStatus?.remoteClients || 0;
       const remStr = isMasterClient && remCount > 0 ? ` • Remote: ${remCount}` : '';
-      previewStatus.textContent = `${prefix}${modeStr}${moveStr} • Visuals: ${visCount}${remStr}`;
+      previewStatus.textContent = `${prefix}${modeStr}${moveStr}${fxStr} • Visuals: ${visCount}${remStr}`;
     }
 
     if (midiCtrl) {
