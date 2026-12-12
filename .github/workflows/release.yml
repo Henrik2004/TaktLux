@@ -39,9 +39,9 @@ jobs:
           mkdir -p "dist/${STAGE}/data" "dist/${STAGE}/docs"
           cp -r src public fixtures tests "dist/${STAGE}/"
           cp -r docs/img "dist/${STAGE}/docs/"
-          cp server.js dmx-bridge.py package.json package-lock.json tsconfig.json start.bat start.sh README.md CHANGELOG.md CONTRIBUTING.md LICENSE "dist/${STAGE}/"
+          cp server.js dmx-bridge.py package.json package-lock.json tsconfig.json setup.bat setup.sh start.bat start.sh README.md CHANGELOG.md CONTRIBUTING.md LICENSE "dist/${STAGE}/"
           cp data/config.example.json "dist/${STAGE}/data/"
-          chmod +x "dist/${STAGE}/start.sh"
+          chmod +x "dist/${STAGE}/start.sh" "dist/${STAGE}/setup.sh"
           (cd dist && zip -r "${STAGE}.zip" "${STAGE}" && tar -czf "${STAGE}.tar.gz" "${STAGE}")
 
       - name: Publish GitHub Release
